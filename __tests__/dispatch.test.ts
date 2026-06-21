@@ -1,0 +1,70 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { __primeFlowsForTest, __primeToolsForTest } from "../core/config";
+import { buildWizard, flowToTool, getFlowsAsTools, isFlowIntent } from "../core/dispatch";
+import { currentStep } from "../core/wizard";
+import type { FlowDef, McpToolMeta } from "../core/types";
+
+const flow: FlowDef = {
+  label: "Update Order Carrier",
+  description: "Pick a line, quote carriers, apply.",
+  steps: [
+    { id: "order", kind: "tool", tool: "get_order", inputs: { order_id: "$.params.input.order_id" }, nextLabel: "Select line" },
+    { id: "line", kind: "select", from: "$.order.result.lines" },
+    { id: "apply", kind: "tool", tool: "update_orders_carrier", inputs: { order_id: "$.order.result.id" }, submitLabel: "Apply" },
+  ],
+};
+
+const realTool: McpToolMeta = {
+  name: "get_customer",
+  description: "Get a customer",
+  inputSchema: { type: "object", properties: { customer_id: { type: "integer" } }, required: ["customer_id"] },
+  _meta: { method: "GET", path: "/api/v1/customers/{customer_id}" },
+};
+
+beforeEach(() => {
+  __primeFlowsForTest({ update_order_carrier: flow });
+  __primeToolsForTest([realTool]);
+});
+
+describe("pseudo-MCP dispatch", () => {
+  it("advertises a flow as a single tool with a flow tag", () => {
+    const tools = getFlowsAsTools();
+    expect(tools).toHaveLength(1);
+    expect(tools[0].name).toBe("update_order_carrier");
+    expect(tools[0]._meta.tags).toContain("flow");
+    expect(tools[0]._meta.method).toBe("FLOW");
+  });
+
+  it("derives entry params from declared params", () => {
+    const declared = flowToTool("f", { label: "L", params: { properties: { order_id: { type: "integer" } }, required: ["order_id"] }, steps: flow.steps });
+    expect(Object.keys(declared.inputSchema.properties)).toEqual(["order_id"]);
+    expect(declared.inputSchema.required).toEqual(["order_id"]);
+  });
+
+  it("hijacks a flow-name intent into the multi-step wizard", () => {
+    const w = buildWizard({ tool_name: "update_order_carrier", params: { order_id: 7 } });
+    expect(w.flow.steps).toHaveLength(3);
+    expect(currentStep(w).action).toEqual({ label: "Select line", terminal: false });
+    expect(isFlowIntent("update_order_carrier")).toBe(true);
+  });
+
+  it("wraps a single real tool as a one-step (terminal) flow", () => {
+    const w = buildWizard({ tool_name: "get_customer", params: { customer_id: 3 } });
+    expect(w.flow.steps).toHaveLength(1);
+    expect(currentStep(w).action).toEqual({ label: "Submit", terminal: true });
+    expect(isFlowIntent("get_customer")).toBe(false);
+  });
+
+  it("runs an ad-hoc procedure intent as a wizard", () => {
+    const w = buildWizard({
+      procedure: [
+        { tool: "list_customers", inputs: { q: "Target" } },
+        { tool: "update_order", inputs: { order_id: "$.list_customers.selection.id" } },
+      ],
+      label: "Ad-hoc",
+    });
+    expect(w.flow.steps).toHaveLength(2);
+    expect(currentStep(w).action.terminal).toBe(false);
+  });
+});
