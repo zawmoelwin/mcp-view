@@ -1,0 +1,82 @@
+{
+  "name": "@zawmoelwin/mcp-view",
+  "version": "0.1.0",
+  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React adapter.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "react",
+    "ui",
+    "wizard",
+    "tools"
+  ],
+  "license": "MIT",
+  "author": "Zaw Moe Lwin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zawmoelwin/mcp-view.git"
+  },
+  "homepage": "https://github.com/zawmoelwin/mcp-view#readme",
+  "bugs": {
+    "url": "https://github.com/zawmoelwin/mcp-view/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "vue": ">=3.3"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "react": "^19.0.0",
+    "tsdown": "^0.15.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0",
+    "vue": "^3.5.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
