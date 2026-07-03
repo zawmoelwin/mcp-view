@@ -31,6 +31,7 @@ export {
   currentStep,
   advanceWith,
   resolveStepInputs,
+  prefillInputsForStep,
   isDone,
 } from "./wizard";
 export type {
@@ -41,6 +42,7 @@ export type {
   StepKind,
   FlowStep,
   FlowDef,
+  WizardPrefill,
   WizardContext,
   WizardState,
   StepContribution,

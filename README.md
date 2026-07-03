@@ -251,6 +251,43 @@ if (step.kind === "select") {
 // state.status === "done" when the last step completes
 ```
 
+### Prefill a flow from mapped CSV/JSON data
+
+Host apps can run a separate mapper call that receives source data plus the
+relevant raw MCP schemas / flow definition, then returns a review artifact. Feed
+that artifact to the wizard as `prefill`; the UI renders the same MCP form/view
+with mapped values already filled in. Execution still waits for operator submit.
+
+```ts
+const intent = {
+  tool_name: "create_order",
+  prefill: {
+    mapping: { "order.order_number": "Order No", "lines[].sku": "SKU" },
+    mappedData: { /* raw mapped payload for preview/audit */ },
+    steps: {
+      create_order: {
+        order_number: "SO-1001",
+        channel_id: 3,
+        order_date: "2026-06-29",
+      },
+      create_order_line: {
+        sku: "ABC-1",
+        quantity: 2,
+      },
+    },
+    warnings: [],
+    errors: [],
+  },
+};
+
+let state = buildWizard(intent);
+currentStep(state).inputs; // includes the mapped values
+```
+
+Prefill values are defaults. Explicit `step.inputs` in the flow are resolved
+after prefill and win, so dependency refs such as
+`order_id: "$.create_order.result.id"` cannot be overridden by mapper output.
+
 ### Advertise flows to the LLM (pseudo-MCP)
 
 ```ts
@@ -271,7 +308,7 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 - `getMcpToolByName(name)`, `getViewKey(toolName)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
-- `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
+- `createWizard(flow, params?, prefill?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`, `isFlowIntent(name)`,
   `isFlowTool(tool)`

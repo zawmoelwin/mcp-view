@@ -98,10 +98,38 @@ export type FlowDef = {
   steps: FlowStep[];
 };
 
+/**
+ * A pre-execution mapping artifact produced by a host app or LLM mapper.
+ *
+ * Use this when source data (CSV/JSON/etc.) has been mapped to a tool or flow
+ * and the UI should render a prefilled wizard for operator review before any
+ * mutation runs. The flow still owns order/dependency wiring; step.inputs refs
+ * override these prefill values.
+ */
+export type WizardPrefill = {
+  /** Extra entry params to merge with the caller's explicit params. */
+  params?: Record<string, unknown>;
+  /** Inputs keyed by flow step id. */
+  steps?: Record<string, Record<string, unknown>>;
+  /** Inputs keyed by raw tool name, useful for one-step tools or reused tools. */
+  tools?: Record<string, Record<string, unknown>>;
+  /** Optional raw mapped payload for host-app preview/audit UI. */
+  mappedData?: unknown;
+  /** Optional source-field to target-field mapping for review UI. */
+  mapping?: unknown;
+  warnings?: string[];
+  errors?: string[];
+};
+
 /** Per-step accumulated data. */
 export type WizardContext = Record<
   string,
-  { input?: Record<string, unknown>; result?: unknown; selection?: unknown }
+  {
+    input?: Record<string, unknown>;
+    result?: unknown;
+    selection?: unknown;
+    prefill?: WizardPrefill;
+  }
 >;
 
 export type WizardState = {
@@ -129,6 +157,12 @@ export type StepDescriptor = {
   selectMode?: "single" | "multi";
   /** resolved inputs (refs + auto-carry) to prefill a form / feed an autoRun. */
   inputs: Record<string, unknown>;
+  /** input values that came specifically from WizardPrefill and should be reviewable. */
+  prefillInputs: Record<string, unknown>;
+  /** input keys explicitly owned by the flow step; host UIs should not treat these as mapper-editable. */
+  wiredInputKeys: string[];
+  /** true when at least one input came from WizardPrefill. */
+  hasPrefill: boolean;
   autoRun: boolean;
   /** The whole "submit vs next": terminal=true on the last step. */
   action: { label: string; terminal: boolean };
