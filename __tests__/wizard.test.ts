@@ -66,8 +66,39 @@ describe("wizard reducer", () => {
     });
     s = advanceWith(s, { input: { order_id: 7 }, result: { id: 7, lines: [{ id: 11 }] } });
     s = advanceWith(s, { selection: { id: 11 } });
-    expect(currentStep(s).inputs).toEqual({ order_id: 7, carrier: { id: 11 } });
-    expect(currentStep(s).hasPrefill).toBe(true);
+    const cs = currentStep(s);
+    expect(cs.inputs).toEqual({ order_id: 7, carrier: { id: 11 } });
+    // Every prefill key on this step is wired by the flow, so nothing is reviewable.
+    expect(cs.prefillInputs).toEqual({});
+    expect(cs.hasPrefill).toBe(false);
+  });
+
+  it("excludes only wired keys from prefillInputs, keeping unwired ones reviewable", () => {
+    const flow: FlowDef = {
+      label: "x",
+      steps: [
+        { id: "order", kind: "tool", tool: "get_order" },
+        { id: "line", kind: "select", from: "$.order.result.lines" },
+        {
+          id: "apply",
+          kind: "tool",
+          tool: "update_orders_carrier",
+          inputs: { order_id: "$.order.result.id" }, // carrier is NOT wired
+        },
+      ],
+    };
+    let s = createWizard(flow, {}, { steps: { apply: { order_id: 999, carrier: "prefilled" } } });
+    s = advanceWith(s, { input: { order_id: 7 }, result: { id: 7, lines: [{ id: 11 }] } });
+    s = advanceWith(s, { selection: { id: 11 } });
+    const cs = currentStep(s);
+    expect(cs.inputs).toMatchObject({ order_id: 7, carrier: "prefilled" });
+    expect(cs.prefillInputs).toEqual({ carrier: "prefilled" });
+    expect(cs.hasPrefill).toBe(true);
+  });
+
+  it("keeps explicit caller params over mapper prefill params", () => {
+    const s = createWizard(carrierFlow, { order_id: 1 }, { params: { order_id: 2 } });
+    expect(s.context.params.input).toEqual({ order_id: 1 });
   });
 
   it("resolves $.step refs from accumulated context", () => {

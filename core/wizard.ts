@@ -26,7 +26,7 @@ export function createWizard(
   initialParams: Record<string, unknown> = {},
   prefill: WizardPrefill | null = null,
 ): WizardState {
-  const params = { ...initialParams, ...(prefill?.params ?? {}) };
+  const params = { ...(prefill?.params ?? {}), ...initialParams };
   return {
     flow,
     stepIndex: 0,
@@ -61,8 +61,9 @@ export function resolveStepInputs(step: FlowStep, ctx: WizardContext): Record<st
 
 export function prefillInputsForStep(step: FlowStep, ctx: WizardContext): Record<string, unknown> {
   const prefill = ctx[PARAMS_KEY]?.prefill;
+  // prefill.params is already merged into the entry params (baseline auto-carry),
+  // so it is intentionally NOT re-added here — only the step/tool-specific overlays are.
   return {
-    ...(prefill?.params ?? {}),
     ...(step.tool ? (prefill?.tools?.[step.tool] ?? {}) : {}),
     ...(prefill?.steps?.[step.id] ?? {}),
   };
@@ -71,7 +72,14 @@ export function prefillInputsForStep(step: FlowStep, ctx: WizardContext): Record
 export function currentStep(state: WizardState): StepDescriptor {
   const step = state.flow.steps[state.stepIndex];
   const terminal = state.stepIndex >= state.flow.steps.length - 1;
-  const prefillInputs = prefillInputsForStep(step, state.context);
+  const wiredInputKeys = Object.keys(step.inputs ?? {});
+  // Keys wired by the flow (step.inputs refs) always override prefill, so they are
+  // neither in effect nor mapper-editable — exclude them from the reviewable set.
+  const prefillInputs = Object.fromEntries(
+    Object.entries(prefillInputsForStep(step, state.context)).filter(
+      ([k]) => !wiredInputKeys.includes(k),
+    ),
+  );
   return {
     stepId: step.id,
     kind: step.kind,
@@ -84,7 +92,7 @@ export function currentStep(state: WizardState): StepDescriptor {
     selectMode: step.selectMode ?? "single",
     inputs: resolveStepInputs(step, state.context),
     prefillInputs,
-    wiredInputKeys: Object.keys(step.inputs ?? {}),
+    wiredInputKeys,
     hasPrefill: Object.keys(prefillInputs).length > 0,
     autoRun: step.autoRun ?? false,
     action: {
