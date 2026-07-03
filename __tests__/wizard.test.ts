@@ -47,6 +47,29 @@ describe("wizard reducer", () => {
     expect(currentStep(s).inputs).toMatchObject({ order_id: 42 });
   });
 
+  it("prefills step inputs from a mapper artifact", () => {
+    const s = createWizard(carrierFlow, {}, {
+      steps: {
+        order: { order_id: 42 },
+      },
+    });
+    expect(currentStep(s).inputs).toMatchObject({ order_id: 42 });
+    expect(currentStep(s).prefillInputs).toEqual({ order_id: 42 });
+    expect(currentStep(s).hasPrefill).toBe(true);
+  });
+
+  it("lets explicit flow refs override mapper prefill for dependency wiring", () => {
+    let s = createWizard(carrierFlow, {}, {
+      steps: {
+        apply: { order_id: 999, carrier: "bad-prefill" },
+      },
+    });
+    s = advanceWith(s, { input: { order_id: 7 }, result: { id: 7, lines: [{ id: 11 }] } });
+    s = advanceWith(s, { selection: { id: 11 } });
+    expect(currentStep(s).inputs).toEqual({ order_id: 7, carrier: { id: 11 } });
+    expect(currentStep(s).hasPrefill).toBe(true);
+  });
+
   it("resolves $.step refs from accumulated context", () => {
     let s = createWizard(carrierFlow);
     s = advanceWith(s, { input: { order_id: 7 }, result: { id: 7, lines: [{ id: 11 }, { id: 12 }] } });

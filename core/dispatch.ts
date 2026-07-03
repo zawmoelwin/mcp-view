@@ -13,7 +13,7 @@
  */
 import { getFlow, getFlows, getMcpToolByName } from "./config";
 import { createWizard } from "./wizard";
-import type { FlowDef, FlowStep, McpToolMeta, WizardState } from "./types";
+import type { FlowDef, FlowStep, McpToolMeta, WizardPrefill, WizardState } from "./types";
 
 /** An ad-hoc procedure step proposed by the LLM (option 2). */
 export type ProcedureStep = {
@@ -28,8 +28,8 @@ export type ProcedureStep = {
 };
 
 export type McpIntent =
-  | { tool_name: string; params?: Record<string, unknown> }
-  | { procedure: ProcedureStep[]; label?: string; params?: Record<string, unknown> };
+  | { tool_name: string; params?: Record<string, unknown>; prefill?: WizardPrefill }
+  | { procedure: ProcedureStep[]; label?: string; params?: Record<string, unknown>; prefill?: WizardPrefill };
 
 const PSEUDO_TAG = "flow";
 
@@ -101,11 +101,11 @@ function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
  */
 export function buildWizard(intent: McpIntent): WizardState {
   if ("procedure" in intent) {
-    return createWizard(procedureToFlow(intent.procedure, intent.label), intent.params ?? {});
+    return createWizard(procedureToFlow(intent.procedure, intent.label), intent.params ?? {}, intent.prefill ?? null);
   }
   const flow = getFlow(intent.tool_name);
-  if (flow) return createWizard(flow, intent.params ?? {}); // pseudo-MCP → hijack
-  return createWizard(singleToolFlow(intent.tool_name), intent.params ?? {});
+  if (flow) return createWizard(flow, intent.params ?? {}, intent.prefill ?? null); // pseudo-MCP → hijack
+  return createWizard(singleToolFlow(intent.tool_name), intent.params ?? {}, intent.prefill ?? null);
 }
 
 /** True when an intent name refers to a registered flow (pseudo-MCP). */
