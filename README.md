@@ -16,6 +16,74 @@ react/      registry · resolver · types                               (renderi
 __tests__/  wizard · dispatch · display                               (no-DOM unit tests)
 ```
 
+### Why this exists
+
+This repo works around a gap in the MCP tool format. A tool's `inputSchema` lists its
+params and their types, but not how a param relates to *other* tools. For example,
+`get_order` needs a `customer_id`, but nothing in its schema says that the value comes from
+`get_customers`, or that a user would pick a customer by name and the UI should send that
+customer's `id`. Without that link, a client can only show a bare "customer_id" text box,
+so the relationships have to be written by hand here as flows (`mcp-flows.json`).
+
+If MCP tool schemas could say where a param's value comes from (for example,
+`customer_id` ← `get_customers[].id`, shown by `name`), a client could generate that
+lookup field automatically, even for a single-step form. That would cover roughly 80% of
+what this repo is used for. Multi-step flows would only be needed for genuinely
+multi-step procedures.
+
+### Proposed extension: `x-source` on tool params
+
+A single optional keyword on each param in `inputSchema` says which tool supplies its
+valid values. The LLM reads it, calls that tool, and builds the form (see "Generate a
+single-step form" below):
+
+```jsonc
+{
+  "name": "get_order",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "customer_id": {
+        "type": "integer",
+        "_in": "query",
+        // Only `tool` is required; the LLM picks the value and label fields.
+        "x-source": { "tool": "list_customers", "search": "q" }
+      },
+      "line_id": {
+        "type": "integer",
+        "x-source": {
+          "tool": "get_order_lines",
+          "label": "sku",             // optional hint for the LLM
+          // depends on another param in the same form → cascading dropdowns
+          "params": { "order_id": "$.order_id" }
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `tool` | yes | Tool that returns the valid values |
+| `value` | no (hint; the LLM decides) | Field sent as the param |
+| `label` | no (hint; the LLM decides) | Field shown to the user |
+| `search` | no | Param on `tool` used for type-ahead filtering |
+| `params` | no | Inputs for `tool`, e.g. `$.order_id` from the same form |
+
+With this, the LLM can turn `get_order` into a single-step form where `customer_id` is a
+searchable select showing customer names and sending their `id`. No flow needs to be
+written for it.
+
+- **Easy to ignore:** JSON Schema validators skip unknown keywords, so other MCP clients
+  and servers are unaffected.
+- **Same place as `_in`:** the generator already writes `_in` on each param.
+- **Helps the LLM too:** the model sees which tool to call first instead of guessing an ID.
+- **Where the data comes from:** OpenAPI 3 Links, if the backend spec declares them, or
+  per-param annotations in the backend (e.g. Pydantic
+  `Field(json_schema_extra={"x-source": {...}})`), which `generate_mcp_tools.py` copies
+  through.
+
 ---
 
 ## 1. The three JSON files
@@ -173,12 +241,14 @@ import { apiRequest } from "@/api/http";
 import { configureMcpCore, type ToolRequest } from "@/lib/mcp-framework/core";
 import { configureMcpReact } from "@/lib/mcp-framework/react";
 
+// Returns a promise that resolves once the JSON files are loaded. executeTool() waits
+// on its own; await this before rendering if views/flows must be there on first paint.
 configureMcpCore({
   tools:  "/mcp-tools.json",
   views:  "/mcp-views.json",
   flows:  "/mcp-flows.json",
-  groups: "/mcp-tool-groups.json",
-  fallbackView: "GenericListToolView",
+  // Optional: strip this leading prefix from tool paths (our apiRequest already adds it).
+  stripPathPrefix: "/api/v1",
   // The core has no HTTP client — the app injects one:
   transport: ({ method, path, query, body }: ToolRequest) => {
     const sp = new URLSearchParams();
@@ -201,7 +271,7 @@ configureMcpReact({
 
 ### Render a tool's result
 
-Shape-aware (recommended) — picks the view from the (expanded) `mcp-views.json` entry
+Picks the view from the (expanded) `mcp-views.json` entry
 *after* the response is known, and passes `config` through:
 
 ```tsx
@@ -209,14 +279,6 @@ import { getToolDisplay } from "@/lib/mcp-framework/react";
 
 const { Component, config } = getToolDisplay(toolName, result);
 return <Component toolName={toolName} input={input} result={result} config={config} />;
-```
-
-Shape-unaware (back-compat) — name → component only:
-
-```tsx
-import { getToolView } from "@/lib/mcp-framework/react";
-const View = getToolView(toolName);
-return <View toolName={toolName} input={input} result={result} />;
 ```
 
 ### Add a new view (zero framework code)
@@ -229,13 +291,68 @@ return <View toolName={toolName} input={input} result={result} />;
 
 Done — the glob picks it up; no edits to the framework or setup.
 
+### Generate a single-step form (`x-source`)
+
+The LLM builds the form; `ToolForm` only draws it. For each param, the LLM reads the type
+and any `x-source`, calls the source tool, and decides the field: an array of IDs becomes
+a `multiselect`, an enum a `select`, and so on, with human-readable labels. It sends the
+result as a `form` intent:
+
+```jsonc
+{
+  "form": {
+    "tool": "update_orders_carrier",
+    "submitLabel": "Apply",
+    "fields": [
+      // Short list: the LLM already fetched it, so options are inline.
+      { "name": "line_ids", "label": "Order lines", "type": "multiselect", "required": true,
+        "options": [{ "value": 11, "label": "SKU-1 · Blue shirt" }, { "value": 12, "label": "SKU-2 · Cap" }],
+        "default": [11] },
+      // Long list: the UI fetches pages itself as the user searches and scrolls.
+      { "name": "customer_id", "label": "Customer", "type": "select",
+        "source": { "tool": "list_customers", "value": "id", "label": "{name} ({city})", "search": "q",
+                    "paging": { "param": "page", "sizeParam": "limit", "size": 50 } } },
+      { "name": "note", "type": "text" }
+    ]
+  }
+}
+```
+
+| Field `type` | Renders as |
+|--------------|-----------|
+| `select`, `multiselect` | Searchable dropdown with "Load more" pagination; multiselect shows chosen items as removable chips |
+| `text`, `number`, `integer`, `boolean` | Plain input / checkbox |
+| `json` | Editable JSON text box (for object params the LLM filled in) |
+
+**Inline `options` vs `source`:** inline options are searched and paged in the browser.
+Use `source` when the list is too long to inline or depends on another field: the UI calls
+the tool with the search text and page, and re-fetches when a `$.field` in `params`
+changes (clearing the stale choice). `label` is a row field or a template like
+`"{sku} · {name}"`. `paging.style` is `"page"` (1-based, default) or `"offset"` (needs
+`size`).
+
+```tsx
+import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
+import { ToolForm } from "@/lib/mcp-framework/react";
+
+const step = currentStep(buildWizard(intent));   // intent = { form: {...}, params? }
+<ToolForm
+  spec={step.form!}
+  initial={step.inputs}                            // optional prefill over field defaults
+  onSubmit={async (values) => setResult(await executeTool(step.toolName!, values))}
+/>
+```
+
+For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
+`dependsOn(field)` and `missingDeps(field, values)`.
+
 ### Run a tool / flow from an LLM intent
 
 ```ts
 import { buildWizard, currentStep, advanceWith, executeTool } from "@/lib/mcp-framework/core";
 import { getViewByName } from "@/lib/mcp-framework/react";
 
-// intent comes from the LLM: { tool_name, params } or { procedure: [...] }
+// intent comes from the LLM: { tool_name, params }, { procedure: [...] } or { form: {...} }
 let state = buildWizard(intent);             // flow → wizard · single tool → one-step flow
 
 const step = currentStep(state);             // { kind, toolName, viewKey, inputs, action, selectFrom }
@@ -268,19 +385,24 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 **`core/`** (agnostic)
 - `configureMcpCore(cfg)`, `getCoreConfig()`
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
-- `getMcpToolByName(name)`, `getViewKey(toolName)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
+- `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
+- `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
-- `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`, `isFlowIntent(name)`,
+- `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`
 - types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, …
+
+Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`, and the
+`groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.
 
 **`react/`** (adapter)
 - `configureMcpReact(cfg)`
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
-- `getToolView(toolName)`, `getViewByName(name)`
+- `<ToolForm spec initial? submitLabel? onSubmit />` — renders an LLM-built `FormSpec`
+- `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 
 ---
@@ -289,7 +411,8 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 
 Implement an adapter mirroring `react/`:
 1. a registry mapping component **names** → your framework's components,
-2. a resolver: `getViewKey(toolName)` (from core) → component,
+2. a resolver: `resolveView(toolName, result)` (from core) → name → component
+   (`createRegistry()` in `core/registry.ts` does the name → component part),
 3. render `currentStep(state)` and call `advanceWith` on submit.
 
 `core/` — config, executor, wizard, dispatch — is reused verbatim.

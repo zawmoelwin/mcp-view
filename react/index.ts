@@ -6,4 +6,6 @@
 export { configureMcpReact } from "./registry";
 export type { ReactViewConfig } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
+export { ToolForm } from "./form";
+export type { ToolFormProps } from "./form";
 export type { ToolViewProps, ViewComponent } from "./types";

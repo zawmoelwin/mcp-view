@@ -64,4 +64,17 @@ describe("wizard reducer", () => {
     expect(isDone(s)).toBe(true);
     expect(s.stepIndex).toBe(2);
   });
+
+  it("rejects flows that would corrupt the context or crash currentStep", () => {
+    const step = (id: string) => ({ id, kind: "tool" as const, tool: "t" });
+    expect(() => createWizard({ label: "Empty", steps: [] })).toThrow("has no steps");
+    expect(() => createWizard({ label: "Dup", steps: [step("a"), step("a")] })).toThrow('"a" is used more than once');
+    expect(() => createWizard({ label: "Reserved", steps: [step("params")] })).toThrow('"params" is reserved');
+  });
+
+  it("unwraps a select source that is a wrapped list", () => {
+    let s = createWizard(carrierFlow);
+    s = advanceWith(s, { result: { id: 7, lines: { items: [{ id: 1 }] } } });
+    expect(currentStep(s).selectFrom).toEqual([{ id: 1 }]);
+  });
 });

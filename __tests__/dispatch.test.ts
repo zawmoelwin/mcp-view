@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { __primeFlowsForTest, __primeToolsForTest } from "../core/config";
-import { buildWizard, flowToTool, getFlowsAsTools, isFlowIntent } from "../core/dispatch";
+import { __primeFlowsForTest, __primeToolsForTest, getFlow } from "../core/config";
+import { buildWizard, flowToTool, getFlowsAsTools } from "../core/dispatch";
 import { currentStep } from "../core/wizard";
 import type { FlowDef, McpToolMeta } from "../core/types";
 
@@ -46,14 +46,14 @@ describe("pseudo-MCP dispatch", () => {
     const w = buildWizard({ tool_name: "update_order_carrier", params: { order_id: 7 } });
     expect(w.flow.steps).toHaveLength(3);
     expect(currentStep(w).action).toEqual({ label: "Select line", terminal: false });
-    expect(isFlowIntent("update_order_carrier")).toBe(true);
+    expect(getFlow("update_order_carrier")).toBeDefined();
   });
 
   it("wraps a single real tool as a one-step (terminal) flow", () => {
     const w = buildWizard({ tool_name: "get_customer", params: { customer_id: 3 } });
     expect(w.flow.steps).toHaveLength(1);
     expect(currentStep(w).action).toEqual({ label: "Submit", terminal: true });
-    expect(isFlowIntent("get_customer")).toBe(false);
+    expect(getFlow("get_customer")).toBeUndefined();
   });
 
   it("runs an ad-hoc procedure intent as a wizard", () => {
@@ -66,5 +66,10 @@ describe("pseudo-MCP dispatch", () => {
     });
     expect(w.flow.steps).toHaveLength(2);
     expect(currentStep(w).action.terminal).toBe(false);
+  });
+
+  it("gives a repeated tool in an ad-hoc procedure its own step id", () => {
+    const s = buildWizard({ procedure: [{ tool: "get_customer" }, { tool: "get_customer" }] });
+    expect(s.flow.steps.map((st) => st.id)).toEqual(["get_customer", "get_customer_1"]);
   });
 });

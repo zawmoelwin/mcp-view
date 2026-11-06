@@ -6,29 +6,33 @@
  */
 import type { CoreConfig, FlowDef, McpToolMeta, Transport, ViewEntry } from "./types";
 
+/** A loaded JSON file: the settled value, plus the in-flight load concurrent callers share. */
+type Slot<T> = { value: T | null; pending: Promise<T> | null };
+
 let _config: CoreConfig | null = null;
-let _tools: McpToolMeta[] | null = null;
-let _views: Record<string, ViewEntry> | null = null;
-let _flows: Record<string, FlowDef> | null = null;
+const _tools: Slot<McpToolMeta[]> = { value: null, pending: null };
+const _views: Slot<Record<string, ViewEntry>> = { value: null, pending: null };
+const _flows: Slot<Record<string, FlowDef>> = { value: null, pending: null };
+// Bumped on (re)configure/prime so a stale in-flight load can't overwrite newer data.
+let _gen = 0;
 
 type CoreInput = Partial<Omit<CoreConfig, "transport">> & { transport: Transport };
 
-export function configureMcpCore(cfg: CoreInput): void {
+/** Resolves once the JSON files are loaded; await it before using the sync getters. */
+export function configureMcpCore(cfg: CoreInput): Promise<void> {
   _config = {
     tools: cfg.tools ?? "/mcp-tools.json",
     views: cfg.views ?? "/mcp-views.json",
     flows: cfg.flows ?? "/mcp-flows.json",
-    groups: cfg.groups ?? "/mcp-tool-groups.json",
+    groups: cfg.groups,
     fallbackView: cfg.fallbackView ?? "GenericListToolView",
+    stripPathPrefix: cfg.stripPathPrefix ?? "",
     transport: cfg.transport,
   };
-  _tools = null;
-  _views = null;
-  _flows = null;
-  // Preload so synchronous getViewKey()/getMcpToolByName() have data when rendering.
-  void loadMcpTools();
-  void loadMcpViews();
-  void loadMcpFlows();
+  for (const slot of [_tools, _views, _flows]) slot.value = slot.pending = null;
+  _gen++;
+  // Preload so synchronous getMcpToolByName()/getViewEntry() have data when rendering.
+  return Promise.all([loadMcpTools(), loadMcpViews(), loadMcpFlows()]).then(() => {});
 }
 
 export function getCoreConfig(): CoreConfig {
@@ -38,70 +42,80 @@ export function getCoreConfig(): CoreConfig {
   return _config;
 }
 
-async function loadJson<T>(url: string, key: string, fallback: T): Promise<T> {
-  try {
-    const res = await fetch(url);
-    const data = await res.json();
-    return (data[key] ?? fallback) as T;
-  } catch (err) {
-    console.warn(`[mcp-framework] failed to load ${url}`, err);
-    return fallback;
-  }
+/**
+ * Load a JSON file into a slot once. On failure, resolve with the fallback but don't
+ * cache it, so the next call retries instead of serving empty data forever.
+ */
+function load<T>(slot: Slot<T>, url: string, key: string, fallback: T): Promise<T> {
+  if (slot.value) return Promise.resolve(slot.value);
+  if (slot.pending) return slot.pending;
+  const gen = _gen;
+  slot.pending = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const value = (data[key] ?? fallback) as T;
+      if (gen === _gen) slot.value = value;
+      return value;
+    } catch (err) {
+      console.warn(`[mcp-framework] failed to load ${url}`, err);
+      return fallback;
+    } finally {
+      if (gen === _gen) slot.pending = null;
+    }
+  })();
+  return slot.pending;
 }
 
-export async function loadMcpTools(): Promise<McpToolMeta[]> {
-  if (_tools) return _tools;
-  _tools = await loadJson<McpToolMeta[]>(getCoreConfig().tools, "tools", []);
-  return _tools;
+export function loadMcpTools(): Promise<McpToolMeta[]> {
+  return load(_tools, getCoreConfig().tools, "tools", []);
 }
 
 export function getMcpToolByName(name: string): McpToolMeta | undefined {
-  return (_tools ?? []).find((t) => t.name === name);
+  return (_tools.value ?? []).find((t) => t.name === name);
 }
 
-export async function loadMcpViews(): Promise<Record<string, ViewEntry>> {
-  if (_views) return _views;
-  _views = await loadJson<Record<string, ViewEntry>>(getCoreConfig().views, "views", {});
-  return _views;
+export function loadMcpViews(): Promise<Record<string, ViewEntry>> {
+  return load(_views, getCoreConfig().views, "views", {});
 }
 
-/** Resolve a tool name to its view component NAME (string), or the fallback name.
- *  Shape-unaware (back-compat); use resolveView() for the full rule-based resolution. */
+/** @deprecated Ignores `_default` and `rules`; use resolveView(toolName, result). */
 export function getViewKey(toolName: string): string {
-  const entry = (_views ?? {})[toolName];
-  return entry?.component ?? getCoreConfig().fallbackView;
+  return getViewEntry(toolName)?.component ?? getCoreConfig().fallbackView;
 }
 
 /** The raw mcp-views.json entry for a tool (used by resolveView). */
 export function getViewEntry(toolName: string): ViewEntry | undefined {
-  return (_views ?? {})[toolName];
+  return (_views.value ?? {})[toolName];
 }
 
-export async function loadMcpFlows(): Promise<Record<string, FlowDef>> {
-  if (_flows) return _flows;
-  _flows = await loadJson<Record<string, FlowDef>>(getCoreConfig().flows, "flows", {});
-  return _flows;
+export function loadMcpFlows(): Promise<Record<string, FlowDef>> {
+  return load(_flows, getCoreConfig().flows, "flows", {});
 }
 
 export function getFlow(name: string): FlowDef | undefined {
-  return (_flows ?? {})[name];
+  return (_flows.value ?? {})[name];
 }
 
 export function getFlows(): Record<string, FlowDef> {
-  return _flows ?? {};
+  return _flows.value ?? {};
 }
 
 /** Test hook: seed tools without a network fetch. */
 export function __primeToolsForTest(tools: McpToolMeta[]): void {
-  _tools = tools;
+  _tools.value = tools;
+  _gen++;
 }
 
 /** Test hook: seed flows without a network fetch. */
 export function __primeFlowsForTest(flows: Record<string, FlowDef>): void {
-  _flows = flows;
+  _flows.value = flows;
+  _gen++;
 }
 
 /** Test hook: seed the views map without a network fetch. */
 export function __primeViewsForTest(views: Record<string, ViewEntry>): void {
-  _views = views;
+  _views.value = views;
+  _gen++;
 }

@@ -13,13 +13,42 @@ export type ToolRequest = {
 /** The host app injects this so the core never imports an HTTP client. */
 export type Transport = (req: ToolRequest) => Promise<unknown>;
 
+/**
+ * Proposed MCP param extension: which tool supplies a param's valid values.
+ * The LLM reads it, calls `tool`, and builds a FormSpec. Only `tool` is required;
+ * `value`/`label` are hints — the LLM picks them when omitted.
+ */
+export type XSource = {
+  tool: string;
+  /** field sent as the param */
+  value?: string;
+  /** field shown to the user */
+  label?: string;
+  /** param on `tool` used for type-ahead filtering */
+  search?: string;
+  /** inputs for `tool`; "$.field" refers to another field in the same form */
+  params?: Record<string, unknown>;
+};
+
 /** One MCP tool definition (from the backend OpenAPI generator). */
 export type McpToolMeta = {
   name: string;
   description: string;
   inputSchema: {
     type: string;
-    properties: Record<string, { type?: string; _in?: string; [k: string]: unknown }>;
+    properties: Record<
+      string,
+      {
+        type?: string;
+        _in?: string;
+        description?: string;
+        enum?: unknown[];
+        /** array params: the element schema */
+        items?: { type?: string; enum?: unknown[] };
+        "x-source"?: XSource;
+        [k: string]: unknown;
+      }
+    >;
     required?: string[];
   };
   _meta: { method: string; path: string; tags?: string[] };
@@ -58,6 +87,54 @@ export type ViewEntry = ViewSpec & {
 /** The flat spec resolveView() settles on for a given (tool, result). */
 export type ResolvedView = ViewSpec;
 
+// ── Forms (built by the LLM, rendered by the adapter) ─────────────────────
+
+export type FormOption = { value: unknown; label: string };
+
+/** Fetch a field's options from a tool at render time (long or dependent lists). */
+export type OptionSource = {
+  tool: string;
+  /** row field sent as the value */
+  value: string;
+  /** row field shown to the user, or a template like "{sku} · {name}" */
+  label: string;
+  /** param on `tool` that filters by the search text */
+  search?: string;
+  /** inputs for `tool`; "$.field" refers to another field in the same form */
+  params?: Record<string, unknown>;
+  /** how `tool` pages; omit if it returns everything at once */
+  paging?: {
+    /** param carrying the page number (style "page", 1-based) or row offset (style "offset") */
+    param: string;
+    style?: "page" | "offset";
+    /** param carrying the page size, and the size to request */
+    sizeParam?: string;
+    size?: number;
+  };
+};
+
+export type FormFieldSpec = {
+  /** the tool param this field fills */
+  name: string;
+  label?: string;
+  type: "text" | "number" | "integer" | "boolean" | "select" | "multiselect" | "json";
+  required?: boolean;
+  description?: string;
+  default?: unknown;
+  /** select/multiselect: choices the LLM already fetched */
+  options?: FormOption[];
+  /** select/multiselect: fetch choices instead (use for long or dependent lists) */
+  source?: OptionSource;
+};
+
+/** A form the LLM builds for one tool call, after reading x-source data. */
+export type FormSpec = {
+  tool: string;
+  label?: string;
+  submitLabel?: string;
+  fields: FormFieldSpec[];
+};
+
 // ── Flows / wizard ─────────────────────────────────────────────────────────
 
 export type StepKind = "tool" | "select" | "form";
@@ -76,6 +153,8 @@ export type FlowStep = {
   selectMode?: "single" | "multi";
   /** tool steps: run immediately from resolved inputs without showing a form. */
   autoRun?: boolean;
+  /** form steps: the LLM-built form to render for `tool`. */
+  form?: FormSpec;
   /** button label override for non-final / final steps. */
   nextLabel?: string;
   submitLabel?: string;
@@ -130,6 +209,8 @@ export type StepDescriptor = {
   /** resolved inputs (refs + auto-carry) to prefill a form / feed an autoRun. */
   inputs: Record<string, unknown>;
   autoRun: boolean;
+  /** form steps: the LLM-built form (render with the adapter's ToolForm). */
+  form?: FormSpec;
   /** The whole "submit vs next": terminal=true on the last step. */
   action: { label: string; terminal: boolean };
 };
@@ -138,7 +219,12 @@ export type CoreConfig = {
   tools: string;
   views: string;
   flows: string;
-  groups: string;
+  /** @deprecated Never read; accepted so existing setup code still compiles. */
+  groups?: string;
+  /** @deprecated Only used by the deprecated getViewKey()/getToolView(). */
   fallbackView: string;
+  /** Leading prefix stripped from every tool `_meta.path` before the transport sees it,
+   *  e.g. "/api/v1" when your HTTP client already adds it. "" (default) = paths as-is. */
+  stripPathPrefix: string;
   transport: Transport;
 };

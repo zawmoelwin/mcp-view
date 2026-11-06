@@ -1,0 +1,60 @@
+/**
+ * Form support, framework-agnostic. The LLM builds the FormSpec (reading x-source,
+ * fetching options, choosing labels and value fields); this module only loads
+ * options for fields that declare a `source` — lists too long or too dependent on
+ * other fields for the LLM to inline.
+ */
+import { extractList } from "./display";
+import { executeTool } from "./executor";
+import { resolveRef } from "./wizard";
+import type { FormFieldSpec, FormOption, OptionSource } from "./types";
+
+/** Fields a source's `params` reference ("$.order_id" → "order_id"). */
+export function dependsOn(field: FormFieldSpec): string[] {
+  return Object.values(field.source?.params ?? {})
+    .filter((v): v is string => typeof v === "string" && v.startsWith("$."))
+    .map((v) => v.slice(2).split(".")[0]);
+}
+
+/** Fields this field still waits on; empty means its options can be loaded. */
+export function missingDeps(field: FormFieldSpec, values: Record<string, unknown>): string[] {
+  return dependsOn(field).filter((d) => values[d] == null || values[d] === "");
+}
+
+/** "name" → row.name; "{sku} · {name}" → filled template. */
+function formatLabel(label: string, row: Record<string, unknown>): string {
+  if (!label.includes("{")) return String(row[label] ?? "");
+  return label.replace(/\{([^}]+)\}/g, (_, k: string) => String(row[k] ?? ""));
+}
+
+/**
+ * Load one page of a source's options. `page` is 1-based. `hasMore` is true while
+ * pages come back full (or non-empty, when no page size is set).
+ */
+export async function loadOptions(
+  source: OptionSource,
+  values: Record<string, unknown>,
+  { search = "", page = 1 }: { search?: string; page?: number } = {},
+): Promise<{ options: FormOption[]; hasMore: boolean }> {
+  const input: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(source.params ?? {})) input[k] = resolveRef(v, values);
+  if (source.search && search) input[source.search] = search;
+
+  const paging = source.paging;
+  if (paging) {
+    const size = paging.size;
+    if (paging.style === "offset" && !size) throw new Error(`${source.tool}: offset paging needs a size`);
+    if (paging.sizeParam && size) input[paging.sizeParam] = size;
+    // ponytail: page/offset only; add a cursor style if a source tool needs one.
+    input[paging.param] = paging.style === "offset" ? (page - 1) * (size ?? 0) : page;
+  }
+
+  const list = extractList(await executeTool(source.tool, input)) ?? [];
+  const options = list.map((item) => {
+    if (item == null || typeof item !== "object") return { value: item, label: String(item) };
+    const row = item as Record<string, unknown>;
+    return { value: row[source.value], label: formatLabel(source.label, row) };
+  });
+  const hasMore = !!paging && (paging.size ? list.length >= paging.size : list.length > 0);
+  return { options, hasMore };
+}

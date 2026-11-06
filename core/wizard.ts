@@ -9,6 +9,7 @@
  * the last step, so a standalone tool (a one-step flow) shows "Submit" and every
  * non-final wizard step shows "Next" — with no special-casing in the UI.
  */
+import { extractList } from "./display";
 import type {
   FlowDef,
   FlowStep,
@@ -24,16 +25,27 @@ export function createWizard(
   flow: FlowDef,
   initialParams: Record<string, unknown> = {},
 ): WizardState {
+  if (flow.steps.length === 0) throw new Error(`Flow "${flow.label}" has no steps`);
+  // Step ids key the context; a repeat would overwrite an earlier step's data,
+  // and "params" would overwrite the flow's entry params.
+  const seen = new Set([PARAMS_KEY]);
+  for (const { id } of flow.steps) {
+    if (seen.has(id)) {
+      const why = id === PARAMS_KEY ? "is reserved" : "is used more than once";
+      throw new Error(`Flow "${flow.label}": step id "${id}" ${why}`);
+    }
+    seen.add(id);
+  }
   return {
     flow,
     stepIndex: 0,
     context: { [PARAMS_KEY]: { input: initialParams } },
-    status: flow.steps.length > 0 ? "active" : "done",
+    status: "active",
   };
 }
 
 /** Resolve a "$.step.field.path" reference against the context, else return the literal. */
-function resolveRef(ref: unknown, ctx: WizardContext): unknown {
+export function resolveRef(ref: unknown, ctx: Record<string, unknown>): unknown {
   if (typeof ref !== "string" || !ref.startsWith("$.")) return ref;
   let cur: unknown = ctx;
   for (const part of ref.slice(2).split(".")) {
@@ -65,11 +77,12 @@ export function currentStep(state: WizardState): StepDescriptor {
     viewKey: step.view,
     selectFrom:
       step.kind === "select" && step.from
-        ? (resolveRef(step.from, state.context) as unknown[] | undefined)
+        ? (extractList(resolveRef(step.from, state.context)) ?? undefined)
         : undefined,
     selectMode: step.selectMode ?? "single",
     inputs: resolveStepInputs(step, state.context),
     autoRun: step.autoRun ?? false,
+    form: step.form,
     action: {
       label: terminal ? (step.submitLabel ?? "Submit") : (step.nextLabel ?? "Next"),
       terminal,

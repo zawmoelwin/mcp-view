@@ -8,22 +8,25 @@ export {
   loadMcpViews,
   loadMcpFlows,
   getMcpToolByName,
-  getViewKey,
   getFlow,
   getFlows,
   getViewEntry,
+  getViewKey,
   __primeToolsForTest,
   __primeFlowsForTest,
   __primeViewsForTest,
 } from "./config";
 export { resolveView, matchWhen, extractList, isEmptyResult } from "./display";
 export { executeTool } from "./executor";
+export { dependsOn, missingDeps, loadOptions } from "./form";
+export { createRegistry } from "./registry";
+export type { RegistryConfig } from "./registry";
 export {
   flowToTool,
   getFlowsAsTools,
   isFlowTool,
-  isFlowIntent,
   buildWizard,
+  isFlowIntent,
 } from "./dispatch";
 export type { McpIntent, ProcedureStep } from "./dispatch";
 export {
@@ -36,6 +39,11 @@ export {
 export type {
   ToolRequest,
   Transport,
+  XSource,
+  FormOption,
+  OptionSource,
+  FormFieldSpec,
+  FormSpec,
   McpToolMeta,
   ViewEntry,
   StepKind,

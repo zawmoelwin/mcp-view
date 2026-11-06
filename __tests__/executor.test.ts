@@ -1,0 +1,82 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { configureMcpCore, loadMcpTools } from "../core/config";
+import { executeTool } from "../core/executor";
+import type { McpToolMeta, ToolRequest } from "../core/types";
+
+const tool: McpToolMeta = {
+  name: "update_order",
+  description: "Update an order",
+  inputSchema: {
+    type: "object",
+    properties: {
+      order_id: { type: "string", _in: "path" },
+      status: { type: "string", _in: "body" },
+      verbose: { type: "boolean", _in: "query" },
+    },
+  },
+  _meta: { method: "PATCH", path: "/api/v1/orders/{order_id}" },
+};
+
+function setup(stripPathPrefix?: string) {
+  const calls: ToolRequest[] = [];
+  vi.stubGlobal("fetch", async (url: string) =>
+    new Response(JSON.stringify(url.includes("tools") ? { tools: [tool] } : {})),
+  );
+  // Not awaited on purpose: executeTool must not race the tool-list fetch.
+  void configureMcpCore({ stripPathPrefix, transport: async (req) => (calls.push(req), "ok") });
+  return calls;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("executeTool", () => {
+  it("works immediately after configure, before the fetch settles", async () => {
+    const calls = setup();
+    await expect(executeTool("update_order", { order_id: "7" })).resolves.toBe("ok");
+    expect(calls[0].path).toBe("/api/v1/orders/7"); // no prefix configured → path as-is
+  });
+
+  it("encodes path params so they cannot change the endpoint", async () => {
+    const calls = setup();
+    await executeTool("update_order", { order_id: "../admin?x=1" });
+    expect(calls[0].path).toBe("/api/v1/orders/..%2Fadmin%3Fx%3D1");
+  });
+
+  it("throws on a missing path param instead of sending a literal {key}", async () => {
+    setup();
+    await expect(executeTool("update_order", {})).rejects.toThrow("Missing path param: order_id");
+  });
+
+  it("routes declared params and drops undeclared ones", async () => {
+    const calls = setup();
+    await executeTool("update_order", { order_id: "7", status: "shipped", verbose: true, customer_id: 9 });
+    expect(calls[0].body).toEqual({ status: "shipped" });
+    expect(calls[0].query).toEqual({ verbose: true });
+  });
+
+  it("strips only the configured leading prefix", async () => {
+    const calls = setup("/api/v1");
+    await executeTool("update_order", { order_id: "7" });
+    expect(calls[0].path).toBe("/orders/7");
+
+    const calls2 = setup("/api/v");
+    await executeTool("update_order", { order_id: "7" });
+    expect(calls2[0].path).toBe("/api/v1/orders/7"); // "/api/v" is not a whole segment
+  });
+
+  it("retries a failed load instead of caching the empty fallback", async () => {
+    let up = false;
+    vi.stubGlobal("fetch", async () =>
+      up ? new Response(JSON.stringify({ tools: [tool] })) : new Response("", { status: 503 }),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await configureMcpCore({ transport: async () => "ok" });
+    expect(await loadMcpTools()).toEqual([]);
+    up = true;
+    expect(await loadMcpTools()).toEqual([tool]);
+  });
+});

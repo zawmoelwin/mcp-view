@@ -7,13 +7,14 @@
  *
  *   - name is a flow            → hijack: run the pre-authored multi-step procedure
  *   - intent carries a procedure → run that ad-hoc procedure
+ *   - intent carries a form      → one-step flow rendering that LLM-built form
  *   - name is a single tool      → one-step flow (just a form)
  *
  * All four entry shapes collapse to a WizardState; the UI never special-cases them.
  */
 import { getFlow, getFlows, getMcpToolByName } from "./config";
 import { createWizard } from "./wizard";
-import type { FlowDef, FlowStep, McpToolMeta, WizardState } from "./types";
+import type { FlowDef, FlowStep, FormSpec, McpToolMeta, WizardState } from "./types";
 
 /** An ad-hoc procedure step proposed by the LLM (option 2). */
 export type ProcedureStep = {
@@ -25,11 +26,13 @@ export type ProcedureStep = {
   from?: string;
   nextLabel?: string;
   submitLabel?: string;
+  form?: FormSpec;
 };
 
 export type McpIntent =
   | { tool_name: string; params?: Record<string, unknown> }
-  | { procedure: ProcedureStep[]; label?: string; params?: Record<string, unknown> };
+  | { procedure: ProcedureStep[]; label?: string; params?: Record<string, unknown> }
+  | { form: FormSpec; params?: Record<string, unknown> };
 
 const PSEUDO_TAG = "flow";
 
@@ -80,18 +83,25 @@ function singleToolFlow(toolName: string): FlowDef {
 
 /** Convert an ad-hoc LLM procedure into a flow. */
 function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
+  // Default id is the tool name; a repeated tool gets a suffix so steps don't collide.
+  const used = new Set<string>();
   return {
     label,
-    steps: steps.map((s, i) => ({
-      id: s.id ?? s.tool ?? `step${i}`,
-      kind: s.kind ?? "tool",
-      tool: s.tool,
-      view: s.view,
-      inputs: s.inputs,
-      from: s.from,
-      nextLabel: s.nextLabel,
-      submitLabel: s.submitLabel,
-    })),
+    steps: steps.map((s, i) => {
+      const id = s.id ?? (used.has(s.tool) ? `${s.tool}_${i}` : s.tool);
+      used.add(id);
+      return {
+        id,
+        kind: s.kind ?? "tool",
+        tool: s.tool,
+        view: s.view,
+        inputs: s.inputs,
+        from: s.from,
+        nextLabel: s.nextLabel,
+        submitLabel: s.submitLabel,
+        form: s.form,
+      };
+    }),
   };
 }
 
@@ -100,6 +110,11 @@ function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
  * a flow name produces the pre-authored wizard; a single tool produces a one-step flow.
  */
 export function buildWizard(intent: McpIntent): WizardState {
+  if ("form" in intent) {
+    const { form } = intent;
+    const step: FlowStep = { id: form.tool, kind: "form", tool: form.tool, form, submitLabel: form.submitLabel };
+    return createWizard({ label: form.label ?? form.tool, steps: [step] }, intent.params ?? {});
+  }
   if ("procedure" in intent) {
     return createWizard(procedureToFlow(intent.procedure, intent.label), intent.params ?? {});
   }
@@ -108,7 +123,7 @@ export function buildWizard(intent: McpIntent): WizardState {
   return createWizard(singleToolFlow(intent.tool_name), intent.params ?? {});
 }
 
-/** True when an intent name refers to a registered flow (pseudo-MCP). */
+/** @deprecated Use `getFlow(toolName) !== undefined`. */
 export function isFlowIntent(toolName: string): boolean {
   return getFlow(toolName) !== undefined;
 }

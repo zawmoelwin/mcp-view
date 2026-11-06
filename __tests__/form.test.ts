@@ -1,0 +1,78 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { configureMcpCore } from "../core/config";
+import { buildWizard } from "../core/dispatch";
+import { dependsOn, loadOptions, missingDeps } from "../core/form";
+import { currentStep } from "../core/wizard";
+import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
+
+const tool = (name: string, params: string[]): McpToolMeta => ({
+  name,
+  description: name,
+  inputSchema: { type: "object", properties: Object.fromEntries(params.map((p) => [p, { type: "string" }])) },
+  _meta: { method: "GET", path: `/${name}` },
+});
+
+async function setup(respond: (req: ToolRequest) => unknown) {
+  const calls: ToolRequest[] = [];
+  const tools = [tool("list_customers", ["q", "page", "limit", "offset"]), tool("get_order_lines", ["order_id"])];
+  vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(url.includes("tools") ? { tools } : {})));
+  await configureMcpCore({ transport: async (req) => (calls.push(req), respond(req)) });
+  vi.unstubAllGlobals();
+  return calls;
+}
+
+const customers: OptionSource = {
+  tool: "list_customers",
+  value: "id",
+  label: "{name} ({city})",
+  search: "q",
+  paging: { param: "page", sizeParam: "limit", size: 2 },
+};
+
+describe("form options", () => {
+  it("sends search + page params and maps rows with the label template", async () => {
+    const calls = await setup(() => ({ items: [{ id: 1, name: "Acme", city: "Yangon" }, { id: 2, name: "Beta", city: "Mandalay" }] }));
+    const r = await loadOptions(customers, {}, { search: "a", page: 2 });
+    expect(calls[0].query).toEqual({ q: "a", page: 2, limit: 2 });
+    expect(r).toEqual({
+      options: [{ value: 1, label: "Acme (Yangon)" }, { value: 2, label: "Beta (Mandalay)" }],
+      hasMore: true, // full page → maybe more
+    });
+  });
+
+  it("stops paging on a short page, and supports offset paging", async () => {
+    const calls = await setup(() => [{ id: 3, name: "Cee" }]);
+    const offset: OptionSource = { ...customers, label: "name", paging: { param: "offset", style: "offset", size: 2 } };
+    expect(await loadOptions(offset, {}, { page: 3 })).toEqual({ options: [{ value: 3, label: "Cee" }], hasMore: false });
+    expect(calls[0].query).toEqual({ offset: 4 });
+    await expect(loadOptions({ ...offset, paging: { param: "offset", style: "offset" } }, {})).rejects.toThrow("needs a size");
+  });
+
+  it("resolves $.field params from the form and tracks dependencies", async () => {
+    const calls = await setup(() => [{ id: 11, sku: "SKU-1" }]);
+    const line: FormFieldSpec = {
+      name: "line_ids",
+      type: "multiselect",
+      source: { tool: "get_order_lines", value: "id", label: "sku", params: { order_id: "$.order_id" } },
+    };
+    expect(dependsOn(line)).toEqual(["order_id"]);
+    expect(missingDeps(line, {})).toEqual(["order_id"]);
+    expect(missingDeps(line, { order_id: 7 })).toEqual([]);
+    expect((await loadOptions(line.source!, { order_id: 7 })).options).toEqual([{ value: 11, label: "SKU-1" }]);
+    expect(calls[0].query).toEqual({ order_id: 7 });
+  });
+});
+
+describe("form intent", () => {
+  it("becomes a one-step wizard whose step carries the form", () => {
+    const form: FormSpec = {
+      tool: "update_orders_carrier",
+      submitLabel: "Apply",
+      fields: [{ name: "status", type: "select", options: [{ value: "open", label: "Open" }] }],
+    };
+    const step = currentStep(buildWizard({ form, params: { order_id: 7 } }));
+    expect(step).toMatchObject({ kind: "form", toolName: "update_orders_carrier", form, inputs: { order_id: 7 } });
+    expect(step.action).toEqual({ label: "Apply", terminal: true });
+  });
+});
