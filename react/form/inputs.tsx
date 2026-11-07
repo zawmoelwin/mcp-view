@@ -1,0 +1,51 @@
+import { useState } from "react";
+import type { FormFieldSpec } from "../../core/types";
+
+export type FieldProps = {
+  field: FormFieldSpec;
+  value: unknown;
+  onChange: (value: unknown) => void;
+};
+
+/** Object values: the LLM fills them; the user reviews/edits as JSON. */
+export function JsonInput({ field, value, onChange }: FieldProps) {
+  const [raw, setRaw] = useState(value == null ? "" : JSON.stringify(value, null, 2));
+  return (
+    <textarea
+      aria-label={field.label ?? field.name}
+      rows={Math.min(12, raw.split("\n").length + 1)}
+      value={raw}
+      onChange={(event) => {
+        setRaw(event.target.value);
+        try {
+          onChange(event.target.value.trim() ? JSON.parse(event.target.value) : undefined);
+          event.target.setCustomValidity("");
+        } catch {
+          event.target.setCustomValidity("Invalid JSON");
+        }
+      }}
+    />
+  );
+}
+
+export function PlainInput({ field, value, onChange }: FieldProps) {
+  const name = field.label ?? field.name;
+  if (field.type === "boolean") {
+    return (
+      <input type="checkbox" aria-label={name} checked={value === true} onChange={(event) => onChange(event.target.checked)} />
+    );
+  }
+  const numeric = field.type === "integer" || field.type === "number";
+  return (
+    <input
+      aria-label={name}
+      type={numeric ? "number" : "text"}
+      step={field.type === "integer" ? 1 : "any"}
+      value={value == null ? "" : String(value)}
+      onChange={(event) => {
+        const raw = event.target.value;
+        onChange(raw === "" ? undefined : numeric ? Number(raw) : raw);
+      }}
+    />
+  );
+}

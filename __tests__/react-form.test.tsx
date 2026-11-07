@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { configureMcpCore } from "../core/config";
+import type { FormSpec, ToolRequest } from "../core/types";
+import { ToolForm } from "../react/form";
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function configure(transport: (request: ToolRequest) => Promise<unknown>) {
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [{
+    name: "list",
+    inputSchema: { type: "object", properties: { parent: {}, page: {}, q: {} } },
+    _meta: { method: "GET", path: "/list" },
+  }] })));
+  await configureMcpCore({ transport });
+}
+
+async function click(element: Element) {
+  await act(async () => (element as HTMLElement).click());
+}
+
+async function submit() {
+  await act(async () => {
+    container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
+
+async function change(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("ToolForm", () => {
+  it("clears indirect dependents regardless of field order and handles cycles", async () => {
+    await configure(async () => []);
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "street", type: "select", source: { tool: "list", value: "id", label: "id", params: { parent: "$.city" } } },
+      { name: "country", type: "select", options: [{ value: "B", label: "B" }] },
+      { name: "city", type: "select", source: { tool: "list", value: "id", label: "id", params: { parent: "$.country", street: "$.street" } } },
+    ] };
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ country: "A", city: "A-city", street: "A-street" }} onSubmit={onSubmit} />));
+
+    await click(container.querySelector('input[type="radio"]')!);
+    await submit();
+
+    expect(onSubmit).toHaveBeenCalledWith({ country: "B" });
+  });
+
+  it("resets values and JSON inputs when the form or prefill changes", async () => {
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "id", type: "integer" },
+      { name: "data", type: "json", default: { version: 1 } },
+    ] };
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 2 }} onSubmit={onSubmit} />));
+    await submit();
+    expect(onSubmit).toHaveBeenLastCalledWith({ id: 2, data: { version: 1 } });
+
+    const nextSpec: FormSpec = { ...spec, tool: "other", fields: [
+      spec.fields[0], { name: "data", type: "json", default: { version: 2 } },
+    ] };
+    await act(async () => root.render(<ToolForm spec={nextSpec} initial={{ id: 3 }} onSubmit={onSubmit} />));
+    expect(container.querySelector("textarea")!.value).toBe(JSON.stringify({ version: 2 }, null, 2));
+    await submit();
+    expect(onSubmit).toHaveBeenLastCalledWith({ id: 3, data: { version: 2 } });
+  });
+
+  it("keeps edits when equivalent form and prefill objects are recreated", async () => {
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [{ name: "id", type: "select", options: [{ value: 2, label: "Two" }] }] };
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await click(container.querySelector('input[type="radio"]')!);
+    await act(async () => root.render(<ToolForm spec={JSON.parse(JSON.stringify(spec))} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith({ id: 2 });
+  });
+
+  it("preserves JSON validation and numeric input conversion", async () => {
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "count", type: "integer", required: true },
+      { name: "data", type: "json" },
+    ] };
+    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("Required: count");
+
+    await change(container.querySelector('input[type="number"]')!, "7");
+    const editor = container.querySelector("textarea")!;
+    await change(editor, "{");
+    expect(editor.validationMessage).toBe("Invalid JSON");
+    await click(container.querySelector('button[type="submit"]')!);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await change(editor, '{"ready":true}');
+    await click(container.querySelector('button[type="submit"]')!);
+    expect(onSubmit).toHaveBeenCalledWith({ count: 7, data: { ready: true } });
+  });
+
+  it.each([false, true])("ignores a stale response after a parent changes (failure: %s)", async (failure) => {
+    let finish!: (rows: unknown) => void;
+    let reject!: (reason: Error) => void;
+    const transport = vi.fn((_request: ToolRequest) => new Promise((resolve, fail) => { finish = resolve; reject = fail; }));
+    await configure(transport);
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "parent", type: "select", options: [{ value: "B", label: "B" }] },
+      { name: "child", type: "select", source: {
+        tool: "list", value: "id", label: "name", params: { parent: "$.parent" }, paging: { param: "page", size: 1 },
+      } },
+    ] };
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ parent: "A" }} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(1);
+
+    await click(container.querySelector('input[type="radio"]')!);
+    await act(async () => {
+      if (failure) reject(new Error("old request failed"));
+      else finish([{ id: "old", name: "A-only" }]);
+    });
+    expect(container.textContent).not.toContain("A-only");
+    expect(container.textContent).not.toContain("old request failed");
+    expect(container.textContent).not.toContain("Load more");
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(transport.mock.calls[1][0].query).toEqual({ parent: "B", page: 1 });
+    await act(async () => finish([{ id: "new", name: "B-only" }]));
+    expect(container.textContent).toContain("B-only");
+  });
+});

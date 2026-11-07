@@ -83,12 +83,16 @@ function singleToolFlow(toolName: string): FlowDef {
 
 /** Convert an ad-hoc LLM procedure into a flow. */
 function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
-  // Default id is the tool name; a repeated tool gets a suffix so steps don't collide.
-  const used = new Set<string>();
+  // Reserve explicit ids up front so generated ids cannot steal them from later steps.
+  const used = new Set(["params", ...steps.flatMap((step) => step.id === undefined ? [] : [step.id])]);
   return {
     label,
     steps: steps.map((s, i) => {
-      const id = s.id ?? (used.has(s.tool) ? `${s.tool}_${i}` : s.tool);
+      let id = s.id ?? s.tool;
+      if (s.id === undefined) {
+        let suffix = i;
+        while (used.has(id)) id = `${s.tool}_${suffix++}`;
+      }
       used.add(id);
       return {
         id,

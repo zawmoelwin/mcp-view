@@ -72,4 +72,26 @@ describe("pseudo-MCP dispatch", () => {
     const s = buildWizard({ procedure: [{ tool: "get_customer" }, { tool: "get_customer" }] });
     expect(s.flow.steps.map((st) => st.id)).toEqual(["get_customer", "get_customer_1"]);
   });
+
+  it.each([
+    [{ tool: "foo" }, { tool: "foo_2" }, { tool: "foo" }],
+    [{ tool: "foo" }, { tool: "bar", id: "foo" }],
+    [{ tool: "foo" }, { tool: "foo" }, { tool: "bar", id: "foo_1" }],
+    [{ tool: "params" }, { tool: "params" }],
+  ])("avoids generated and explicit step id collisions: %j", (...procedure) => {
+    const state = buildWizard({ procedure });
+    const ids = state.flow.steps.map((step) => step.id);
+    expect(new Set(ids).size).toBe(procedure.length);
+    expect(ids).not.toContain("params");
+    procedure.forEach((step, i) => {
+      if ("id" in step) expect(ids[i]).toBe(step.id);
+    });
+  });
+
+  it("still rejects duplicate explicit step ids", () => {
+    expect(() => buildWizard({ procedure: [
+      { tool: "foo", id: "same" },
+      { tool: "bar", id: "same" },
+    ] })).toThrow('"same" is used more than once');
+  });
 });

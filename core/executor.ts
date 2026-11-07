@@ -31,12 +31,15 @@ export async function executeTool(
   toolName: string,
   input: Record<string, unknown>,
 ): Promise<unknown> {
+  const config = getCoreConfig();
   // Await the load so a call right after configureMcpCore() doesn't race the fetch.
-  const tool = (await loadMcpTools()).find((t) => t.name === toolName);
+  const tools = await loadMcpTools();
+  if (config !== getCoreConfig()) throw new Error("MCP configuration changed during tool load; retry the call");
+  const tool = tools.find((t) => t.name === toolName);
   if (!tool) throw new Error(`Unknown tool: ${toolName}`);
 
   const { method, path } = tool._meta;
-  const { stripPathPrefix: prefix, transport } = getCoreConfig();
+  const { stripPathPrefix: prefix, transport } = config;
   // Strip only a whole leading segment: "/api/v1" must not eat "/api/v10/...".
   const stripped =
     prefix && (path === prefix || path.startsWith(prefix + "/")) ? path.slice(prefix.length) : path;

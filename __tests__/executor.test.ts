@@ -79,4 +79,28 @@ describe("executeTool", () => {
     up = true;
     expect(await loadMcpTools()).toEqual([tool]);
   });
+
+  it.each([false, true])("rejects execution after reconfigure (cached tools: %s)", async (cached) => {
+    let finishTools!: (response: Response) => void;
+    const oldTransport = vi.fn(async () => "old");
+    const newTransport = vi.fn(async () => "new");
+    vi.stubGlobal("fetch", (url: string) => url.includes("tools")
+      ? new Promise<Response>((resolve) => { finishTools = resolve; })
+      : Promise.resolve(new Response("{}")));
+    const configured = configureMcpCore({ transport: oldTransport });
+    if (cached) {
+      finishTools(new Response(JSON.stringify({ tools: [tool] })));
+      await configured;
+    }
+
+    const execution = executeTool("update_order", { order_id: "7" });
+    const rejected = expect(execution).rejects.toThrow("configuration changed");
+    vi.stubGlobal("fetch", async () => new Response("{}"));
+    await configureMcpCore({ transport: newTransport });
+    if (!cached) finishTools(new Response(JSON.stringify({ tools: [tool] })));
+    await Promise.all([configured, rejected]);
+
+    expect(oldTransport).not.toHaveBeenCalled();
+    expect(newTransport).not.toHaveBeenCalled();
+  });
 });

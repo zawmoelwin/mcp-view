@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import { dependsOn, loadOptions, missingDeps } from "../../core/form";
+import type { FormOption } from "../../core/types";
+import type { FieldProps } from "./inputs";
+
+const PAGE_SIZE = 50;
+
+/** Searchable single/multi picker; inline options page locally, sources page remotely. */
+export function OptionPicker({ field, value, onChange, values }: FieldProps & { values: Record<string, unknown> }) {
+  const multiple = field.type === "multiselect";
+  const source = field.source;
+  const [search, setSearch] = useState("");
+  const [loaded, setLoaded] = useState<FormOption[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE_SIZE);
+  // Keep labels for selected options after searching or paging hides their rows.
+  const labels = useRef(new Map<unknown, string>(field.options?.map((option) => [option.value, option.label])));
+  const request = useRef(0);
+  const missing = missingDeps(field, values);
+  const queryKey = JSON.stringify([source, dependsOn(field).map((name) => values[name]), search]);
+
+  const fetchPage = async (nextPage: number) => {
+    if (!source || missing.length > 0) return;
+    const id = ++request.current;
+    setLoading(true);
+    try {
+      const result = await loadOptions(source, values, { search, page: nextPage });
+      if (id !== request.current) return;
+      for (const option of result.options) labels.current.set(option.value, option.label);
+      setLoaded((previous) => nextPage === 1 ? result.options : [...previous, ...result.options]);
+      setHasMore(result.hasMore);
+      setPage(nextPage);
+      setError(null);
+    } catch (error) {
+      if (id === request.current) setError(String(error));
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!source) return;
+    setLoaded([]);
+    setPage(1);
+    setHasMore(false);
+    setError(null);
+    setLoading(missing.length === 0);
+    // shortcut: fixed 300ms search debounce; expose it only if a host needs tuning.
+    const timer = setTimeout(() => void fetchPage(1), search ? 300 : 0);
+    return () => {
+      clearTimeout(timer);
+      // Invalidate immediately, including the gap before the next debounced fetch.
+      request.current++;
+    };
+    // queryKey tracks the source, its referenced values, and search by JSON content.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey]);
+
+  const filtered = (field.options ?? []).filter((option) => option.label.toLowerCase().includes(search.toLowerCase()));
+  const visible = source ? loaded : filtered.slice(0, shown);
+  const more = source ? hasMore : filtered.length > shown;
+  const loadMore = () => source ? void fetchPage(page + 1) : setShown((count) => count + PAGE_SIZE);
+
+  const chosen: unknown[] = multiple ? (Array.isArray(value) ? value : []) : value == null ? [] : [value];
+  const labelOf = (value: unknown) => labels.current.get(value) ?? String(value);
+  const toggle = (value: unknown) => {
+    if (!multiple) {
+      onChange(value);
+      return;
+    }
+    onChange(chosen.includes(value) ? chosen.filter((item) => item !== value) : [...chosen, value]);
+  };
+
+  let summary = "Select…";
+  if (missing.length > 0) summary = `Choose ${missing.join(", ")} first`;
+  else if (chosen.length > 0) summary = multiple ? `${chosen.length} selected` : labelOf(chosen[0]);
+
+  return (
+    <>
+      <details>
+        <summary aria-disabled={missing.length > 0}>{summary}</summary>
+        {missing.length === 0 && (
+          <div>
+            <input
+              type="search"
+              placeholder="Search…"
+              aria-label={`Search ${field.label ?? field.name}`}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setShown(PAGE_SIZE);
+              }}
+            />
+            <ul>
+              {visible.map((option, index) => (
+                <li key={index}>
+                  <label>
+                    <input
+                      type={multiple ? "checkbox" : "radio"}
+                      name={field.name}
+                      checked={chosen.includes(option.value)}
+                      onChange={() => toggle(option.value)}
+                    />
+                    {option.label}
+                  </label>
+                </li>
+              ))}
+            </ul>
+            {!loading && visible.length === 0 && <p>No matches</p>}
+            {loading && <p>Loading…</p>}
+            {more && !loading && (
+              <button type="button" onClick={loadMore}>
+                Load more
+              </button>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </div>
+        )}
+      </details>
+      {multiple && chosen.length > 0 && (
+        <ul aria-label={`Selected ${field.label ?? field.name}`}>
+          {chosen.map((value, index) => (
+            <li key={index}>
+              {labelOf(value)}{" "}
+              <button type="button" aria-label={`Remove ${labelOf(value)}`} onClick={() => toggle(value)}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

@@ -12,11 +12,37 @@ framework loads the right view, runs the call, and renders the result.
 
 ```
 core/       types · config · executor · wizard · dispatch · display   (pure)
-react/      registry · resolver · types                               (rendering only)
-__tests__/  wizard · dispatch · display                               (no-DOM unit tests)
+react/      registry · resolver · types · form                         (rendering only)
+react/form/ inputs · option-picker                                    (form controls)
+__tests__/  core unit tests · React form DOM tests
 ```
 
 ### Why this exists
+
+This project brings together two ideas: **chat-first applications** and **relationships
+between tool inputs** that help users supply the right data.
+
+#### Chat-first applications: describe the task, get the functionality
+
+Users should be able to say what they want to do and have the application bring the
+relevant functionality into the conversation. They should not need to browse menus,
+search through pages, or know which screen contains a feature.
+
+For example, a user says, “Change the carrier for order 123.” The assistant opens the
+relevant workflow in chat: show the order, let the user choose its lines, retrieve
+carrier options, and present the final action for confirmation. Forms, selections,
+and result views appear as the task needs them. The user stays in the conversation
+while the application guides them through the operation.
+
+This framework supports that interaction by turning tool intents into views and
+composing tool calls, forms, and selections into wizards. The host application supplies
+the chat interface and LLM integration; this package supplies the tool-to-UI layer.
+
+#### Related inputs: help users choose valid values
+
+Once the right functionality is available, the application also needs to collect
+inputs that match the backend's relationships: a customer, that customer's order,
+and lines belonging to that order. Types alone do not describe those relationships.
 
 This repo works around a gap in the MCP tool format. A tool's `inputSchema` lists its
 params and their types, but not how a param relates to *other* tools. For example,
@@ -81,8 +107,126 @@ written for it.
 - **Helps the LLM too:** the model sees which tool to call first instead of guessing an ID.
 - **Where the data comes from:** OpenAPI 3 Links, if the backend spec declares them, or
   per-param annotations in the backend (e.g. Pydantic
-  `Field(json_schema_extra={"x-source": {...}})`), which `generate_mcp_tools.py` copies
+  `Field(json_schema_extra={"x-source": {...}})`), which the tool generator can copy
   through.
+
+### Proposal: standardize tool-backed fields for in-chat forms
+
+We recommend that OpenAI champion a shared MCP convention for declaring where tool
+inputs get their choices, working with the MCP community and other client developers.
+MCP is a shared open standard; OpenAI could help define the convention and adopt it in
+ChatGPT so backend developers can describe a relationship once and reuse it across
+compatible chat clients.
+
+OpenAI already documents [MCP Apps UI support in ChatGPT](https://developers.openai.com/plugins/build/chatgpt-ui)
+and [extended forms](https://developers.openai.com/plugins/build/extensions). MCP Apps
+connects tools to UI resources rendered in the conversation, while extended forms
+collect structured input. This proposal adds declarative relationships between tool
+inputs and lookup tools, allowing a client to generate common forms from that metadata.
+
+The proposed standard should define:
+
+- **Choice sources:** the lookup tool, the row field containing the submitted value,
+  and the fields used for human-readable labels.
+- **Dependencies:** how a lookup consumes another form field, when choices reload,
+  and how downstream selections are cleared after a parent changes.
+- **Search and pagination:** how clients request filtered pages and know when the
+  list ends, including a common contract for page, offset, or cursor pagination.
+- **Client behavior:** optional capability negotiation, preserving schema types and
+  required fields, and graceful fallback when a client cannot render these fields.
+
+For example, a user could ask “Update the carrier for this order” and receive an
+in-chat form with the order's lines, searchable carrier choices, and a confirmation
+button. The client would fetch the choices and send their IDs to the existing update
+tool. Developers would supply the schema relationships and business rules; a generic
+client could handle the common form controls without a separate custom widget for
+each tool. The server would still authorize and validate the final operation.
+
+The `x-source` examples here provide a starting point for that discussion. The final
+keyword and placement should follow MCP's extension process, with tests showing the
+same schema working in OpenAI and another compatible client. Cursor support and
+capability negotiation above are proposed additions; this package currently supports
+page/offset sources in its own `FormSpec` and does not make ChatGPT interpret `x-source`
+automatically.
+
+### Suggested backend implementation
+
+Start with one lookup, such as choosing a customer for an order, and carry its metadata
+from the backend schema into the generated tool definition. The backend and generator
+are part of the host application; this package supplies the client-side execution and UI.
+`x-source` is a proposed convention for this integration, not a standard MCP keyword.
+
+**1. Declare relationships beside the backend parameter.** Add `x-source` to the
+parameter's schema in OpenAPI, or to the request-body property for a body field. Keep
+normal types, constraints, and required flags alongside it. For an array of IDs, put
+`x-source` on the array property and keep the ID type under `items`.
+
+```json
+{
+  "customer_id": {
+    "type": "integer",
+    "x-source": {
+      "tool": "list_customers",
+      "value": "id",
+      "label": "name",
+      "search": "q"
+    }
+  },
+  "line_ids": {
+    "type": "array",
+    "items": { "type": "integer" },
+    "x-source": {
+      "tool": "get_order_lines",
+      "value": "id",
+      "label": "sku",
+      "params": { "order_id": "$.order_id" }
+    }
+  }
+}
+```
+
+The `$.order_id` dependency names another input in the same form. Include that field
+in the form or its initial values. Relationships should name the generated tool exactly;
+an explicit annotation is safer than guessing from a field name ending in `_id`.
+
+**2. Expose lookup endpoints as ordinary tools.** Reuse an existing list endpoint when
+it returns the needed IDs and labels. For example, `list_customers` could map to
+`GET /customers?q=acme&page=1&limit=50` and return:
+
+```json
+{
+  "items": [
+    { "id": 42, "name": "Acme" }
+  ]
+}
+```
+
+Declare `q`, `page`, and `limit` in that tool's `inputSchema.properties`, with
+`_in: "query"`. The executor drops undeclared inputs. The client accepts a bare array
+or a top-level list under `items`, `data`, `results`, or `rows`. Return stable scalar IDs
+with consistent types, and only the row fields the picker needs.
+
+Support server-side search and bounded page sizes for large lists. Use a stable sort
+with a unique tie-breaker, 1-based pages or an offset, and an empty list after the last
+page. The current client infers more pages from the number of rows; it does not read
+`total`, `has_more`, or cursor tokens. In the LLM-built form, put paging configuration
+under `source.paging` (for example, `{ "param": "page", "sizeParam": "limit", "size": 50 }`);
+the current `x-source` type has no paging field.
+
+**3. Preserve the metadata during tool generation.** Resolve schema references before
+copying each input property, retain `x-source`, enums, array item types, and required
+fields, and attach the appropriate `_in` location. Emit the HTTP method and path in
+`_meta`. Add a generator test asserting that the customer and order-line annotations
+survive in `mcp-tools.json`; hand-editing generated JSON would lose them on regeneration.
+Publish descriptions or response schemas that explain lookup row fields and pagination
+so the LLM can build the matching `FormSpec`.
+
+**4. Enforce the relationship on the server.** Apply the same authorization and tenant
+filters to lookups as to the final operation. A lookup is only a choice helper: when
+accepting an update, validate that each ID still exists, is accessible to the caller,
+and belongs to the selected parent (for example, every `line_id` belongs to `order_id`).
+Reject invalid combinations before writing. Test both a successful selection and an ID
+from a different order or tenant; client-side dependency clearing cannot enforce this.
 
 ---
 
@@ -265,6 +409,9 @@ configureMcpReact({
 });
 ```
 
+If the core is reconfigured while a tool call is loading its definition, that call
+rejects. Retry after the new configuration finishes loading.
+
 ---
 
 ## 3. Common tasks
@@ -342,6 +489,9 @@ const step = currentStep(buildWizard(intent));   // intent = { form: {...}, para
   onSubmit={async (values) => setResult(await executeTool(step.toolName!, values))}
 />
 ```
+
+Changing the contents of `spec` or `initial` resets the form, including its option lists
+and JSON editors. Recreating equivalent objects preserves edits.
 
 For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
 `dependsOn(field)` and `missingDeps(field, values)`.
@@ -421,9 +571,9 @@ Implement an adapter mirroring `react/`:
 
 ## Tests
 
-Pure, no-DOM tests for the core live in `__tests__/`: `wizard.test.ts` (reducer),
-`dispatch.test.ts` (pseudo-MCP), `display.test.ts` (shape resolution).
+Tests live in `__tests__/`. Core tests cover the wizard, dispatch, display resolution,
+execution, and option loading. `react-form.test.tsx` exercises the form in jsdom.
 
 ```bash
-npx vitest run src/lib/mcp-framework/
+npm test
 ```
