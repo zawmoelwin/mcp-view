@@ -38,6 +38,7 @@ export {
 } from "./wizard";
 export type {
   ToolRequest,
+  AuthProvider,
   Transport,
   XSource,
   FormOption,

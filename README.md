@@ -412,6 +412,141 @@ configureMcpReact({
 If the core is reconfigured while a tool call is loading its definition, that call
 rejects. Retry after the new configuration finishes loading.
 
+### Authentication
+
+Pass an optional `auth` function that returns whatever your server needs. It can obtain
+a token, read an API key from your platform's secure storage, sign a request, or return
+any custom value. Both synchronous and asynchronous functions work. No session, cookie,
+browser storage, or particular authentication scheme is required.
+
+Before each tool call, the library awaits `auth({ method, path })` and passes its result
+**unchanged as `request.auth` to your transport**. This also applies to dropdown searches
+and pagination because they execute tools. The result is not cached or merged into the
+tool's query, body, or other request fields.
+
+```ts
+import { configureMcpCore } from "@zawmoelwin/mcp-view/core";
+import { getServerAuth, sendRequest } from "./server"; // supplied by your application
+
+await configureMcpCore({
+  auth: ({ method, path }) => getServerAuth(method, path),
+  transport: (request) => sendRequest(request),
+});
+```
+
+For example, if `getServerAuth()` returns `{ accessKey: "abc", signature: "xyz" }`, your
+`sendRequest()` receives:
+
+```ts
+{
+  method: "GET",
+  path: "/customers",
+  query: {},
+  body: null,
+  auth: { accessKey: "abc", signature: "xyz" },
+}
+```
+
+Your transport decides how to apply `request.auth`: headers, cookies, a signed body,
+or arguments to your server's SDK. Its type is `unknown`; narrow it to your application's
+credential type there. The library has no built-in credential format or login flow.
+
+If `auth` throws or rejects, the tool call rejects without invoking the transport.
+Reconfiguring while authentication is pending also rejects the old tool call.
+Configuration-file downloads continue to use ordinary `fetch`; this callback applies
+to tool calls and does not change those downloads.
+
+If the host's HTTP client already manages authentication, omit `auth` and keep using
+that client through `transport`. The request then has no `auth` property. Obtaining and
+storing credentials, refreshing tokens when applicable, and retry policy remain under
+the host application's control.
+
+### JavaScript runtimes and mobile apps
+
+The core uses no `window`, `document`, or browser storage APIs. A mobile JavaScript app
+can supply its own `auth` function and `transport`, using its platform's network client,
+secure storage, or native SDK. Import `@zawmoelwin/mcp-view/core` to use execution, form
+option loading, and wizard state without a web UI adapter.
+
+Configuration JSON loading currently requires a global `fetch`. In a runtime without
+a browser page origin, provide absolute URLs for `tools`, `views`, and `flows` instead
+of the default `/mcp-*.json` paths. Supplying a transport does not replace configuration
+loading through `fetch`.
+
+The supplied React and Vue adapters render HTML elements. A native mobile UI needs an
+adapter that renders `currentStep()` and `FormSpec` using native controls and feeds
+completed steps back through `advanceWith()`. A mobile WebView can use the web adapters.
+
+#### Mobile example
+
+Configure the core once during application startup, before opening your native screens.
+Here, `getAuthData` and `mobileRequest` are functions supplied by your mobile application.
+They can use native secure storage, a credential endpoint, or an SDK; their implementation
+depends on your server. `mobileRequest` receives the complete `ToolRequest`, including
+the unchanged `auth` result, and applies it to the actual network call.
+
+```ts
+// mobileMcp.ts
+import { configureMcpCore } from "@zawmoelwin/mcp-view/core";
+import { getAuthData, mobileRequest } from "./mobileServices";
+
+export async function initializeMobileMcp() {
+  await configureMcpCore({
+    tools: "https://api.example.com/mcp-tools.json",
+    views: "https://api.example.com/mcp-views.json",
+    flows: "https://api.example.com/mcp-flows.json",
+    auth: ({ method, path }) => getAuthData(method, path),
+    transport: (request) => mobileRequest(request),
+  });
+}
+```
+
+The URLs above must serve the configuration JSON using the runtime's `fetch`. Set them
+to your own endpoints. A tool's `_meta.path` is passed to `mobileRequest`; that function
+owns the API base URL and network handling for tool calls.
+
+After `initializeMobileMcp()` resolves, a native screen can use the following controller.
+This example assumes your tools JSON declares `get_order` with an integer `order_id`.
+
+```ts
+// orderForm.ts
+import {
+  advanceWith,
+  buildWizard,
+  currentStep,
+  executeTool,
+  type WizardState,
+} from "@zawmoelwin/mcp-view/core";
+
+export function createOrderForm() {
+  return buildWizard({
+    form: {
+      tool: "get_order",
+      submitLabel: "Find order",
+      fields: [{ name: "order_id", label: "Order number", type: "integer", required: true }],
+    },
+    params: { order_id: 123 },
+  });
+}
+
+export async function submitOrderForm(state: WizardState, values: Record<string, unknown>) {
+  const step = currentStep(state);
+  if (state.status !== "active" || !step.toolName) throw new Error("No active tool step");
+  const input = { ...step.inputs, ...values };
+  const result = await executeTool(step.toolName, input);
+  return advanceWith(state, { input, result });
+}
+```
+
+In the native screen, keep the returned wizard state and read `currentStep(state)`.
+Render `step.form.fields` with native controls, prefill them from `step.inputs`, and
+use `step.action.label` for the submit button. Validate the native inputs, then call
+`submitOrderForm(state, values)` and replace the screen's state with its return value.
+When `state.status` becomes `"done"`, display `state.context.get_order.result`.
+Disable submission while the call is pending and show rejected errors in the screen.
+For multi-step flows, render `selectFrom` with a native picker and pass its choice to
+`advanceWith(state, { selection: chosen })`.
+
 ---
 
 ## 3. Common tasks
@@ -533,7 +668,7 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 ## 4. Public API
 
 **`core/`** (agnostic)
-- `configureMcpCore(cfg)`, `getCoreConfig()`
+- `configureMcpCore(cfg)`, `getCoreConfig()` — optional `cfg.auth(request)` resolves request authentication
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
@@ -543,7 +678,7 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`
-- types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, …
+- types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, …
 
 Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`, and the
 `groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.

@@ -27,6 +27,7 @@ export function configureMcpCore(cfg: CoreInput): Promise<void> {
     groups: cfg.groups,
     fallbackView: cfg.fallbackView ?? "GenericListToolView",
     stripPathPrefix: cfg.stripPathPrefix ?? "",
+    auth: cfg.auth,
     transport: cfg.transport,
   };
   for (const slot of [_tools, _views, _flows]) slot.value = slot.pending = null;

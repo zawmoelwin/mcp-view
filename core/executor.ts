@@ -3,7 +3,7 @@
  * and hands it to the injected transport. No HTTP client here.
  */
 import { getCoreConfig, loadMcpTools } from "./config";
-import type { McpToolMeta } from "./types";
+import type { McpToolMeta, ToolRequest } from "./types";
 
 function fillPath(path: string, input: Record<string, unknown>): string {
   // Values come from the LLM/user — encode so "../x" or "1?y=2" can't change the endpoint.
@@ -46,10 +46,13 @@ export async function executeTool(
   const filledPath = fillPath(stripped, input);
   const { query, body } = separateParams(tool, input);
 
-  return transport({
+  const request: ToolRequest = {
     method,
     path: filledPath,
     query,
     body: Object.keys(body).length > 0 ? body : null,
-  });
+  };
+  if (config.auth) request.auth = await config.auth({ method, path: filledPath });
+  if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
+  return transport(request);
 }

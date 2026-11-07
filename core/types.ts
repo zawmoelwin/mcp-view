@@ -8,10 +8,17 @@ export type ToolRequest = {
   path: string;
   query: Record<string, unknown>;
   body: Record<string, unknown> | null;
+  /** The auth callback's result, passed unchanged for the transport to interpret. */
+  auth?: unknown;
 };
 
 /** The host app injects this so the core never imports an HTTP client. */
 export type Transport = (req: ToolRequest) => Promise<unknown>;
+
+/** Called before each tool call. Any sync or async result is passed to the transport. */
+export type AuthProvider = (
+  request: Pick<ToolRequest, "method" | "path">,
+) => unknown;
 
 /**
  * Proposed MCP param extension: which tool supplies a param's valid values.
@@ -226,5 +233,7 @@ export type CoreConfig = {
   /** Leading prefix stripped from every tool `_meta.path` before the transport sees it,
    *  e.g. "/api/v1" when your HTTP client already adds it. "" (default) = paths as-is. */
   stripPathPrefix: string;
+  /** Optional per-call authentication. Its result becomes ToolRequest.auth. */
+  auth?: AuthProvider;
   transport: Transport;
 };
