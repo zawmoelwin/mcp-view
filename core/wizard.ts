@@ -1,7 +1,7 @@
 /**
  * Framework-agnostic wizard state machine — a PURE reducer over flow data.
  *
- * No React, no executor, no async. The UI/adapter runs tools (via core executeTool)
+ * No React, no executor, no async (it reads the loaded tool list to tell reads from writes). The UI/adapter runs tools (via core executeTool)
  * and feeds the result back through advanceWith(); this module only computes the
  * current step descriptor and the next state.
  *
@@ -9,6 +9,7 @@
  * the last step, so a standalone tool (a one-step flow) shows "Submit" and every
  * non-final wizard step shows "Next" — with no special-casing in the UI.
  */
+import { getMcpToolByName, isReadOnlyTool } from "./config";
 import { extractList } from "./display";
 import type {
   FlowDef,
@@ -70,6 +71,9 @@ export function resolveStepInputs(step: FlowStep, ctx: WizardContext): Record<st
 export function currentStep(state: WizardState): StepDescriptor {
   const step = state.flow.steps[state.stepIndex];
   const terminal = state.stepIndex >= state.flow.steps.length - 1;
+  // A select step calls nothing. Otherwise every tool the step can run must be read-only.
+  const tools = [step.tool, step.form?.tool].filter((t): t is string => !!t);
+  const readOnly = tools.every((t) => isReadOnlyTool(getMcpToolByName(t)));
   return {
     stepId: step.id,
     kind: step.kind,
@@ -81,7 +85,9 @@ export function currentStep(state: WizardState): StepDescriptor {
         : undefined,
     selectMode: step.selectMode ?? "single",
     inputs: resolveStepInputs(step, state.context),
-    autoRun: step.autoRun ?? false,
+    // A write never runs on render: StrictMode or a remount would run it twice, unseen.
+    autoRun: (step.autoRun ?? false) && readOnly,
+    readOnly,
     form: step.form,
     action: {
       label: terminal ? (step.submitLabel ?? "Submit") : (step.nextLabel ?? "Next"),

@@ -5,15 +5,10 @@
  * other fields for the LLM to inline.
  */
 import { extractList } from "./display";
-import { loadMcpTools } from "./config";
+import { isReadOnlyTool, loadMcpTools } from "./config";
 import { executeTool } from "./executor";
 import { resolveRef } from "./wizard";
-import type { FormFieldSpec, FormOption, McpToolMeta, OptionSource } from "./types";
-
-/** True for GET tools or tools annotated readOnlyHint; unknown tools count as writes. */
-export function isReadOnlyTool(tool: McpToolMeta | undefined): boolean {
-  return tool?._meta?.method?.toUpperCase() === "GET" || tool?.annotations?.readOnlyHint === true;
-}
+import type { FormFieldSpec, FormOption, OptionSource } from "./types";
 
 /** Fields a source's `params` reference ("$.order_id" → "order_id"). */
 export function dependsOn(field: FormFieldSpec): string[] {

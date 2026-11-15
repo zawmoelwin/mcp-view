@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { __primeToolsForTest } from "../core/config";
 import { advanceWith, createWizard, currentStep, isDone } from "../core/wizard";
 import type { FlowDef } from "../core/types";
 
@@ -82,5 +83,21 @@ describe("wizard reducer", () => {
     const state = advanceWith(createWizard({ label: "One", steps: [{ id: "save", kind: "tool", tool: "save" }] }), { result: "saved" });
     expect(() => advanceWith(state, { result: "duplicate" })).toThrow("completed wizard");
     expect(state.context.save.result).toBe("saved");
+  });
+
+  it("marks write steps and never auto-runs them", () => {
+    const tool = (name: string, method: string) =>
+      ({ name, description: "", inputSchema: { type: "object", properties: {} }, _meta: { method, path: "/" } });
+    __primeToolsForTest([tool("get_order", "GET"), tool("cancel_order", "POST")]);
+    let s = createWizard({ label: "Cancel", steps: [
+      { id: "order", kind: "tool", tool: "get_order", autoRun: true },
+      { id: "pick", kind: "select", from: "$.order.result.lines" },
+      { id: "cancel", kind: "tool", tool: "cancel_order", autoRun: true },
+    ] });
+    expect(currentStep(s)).toMatchObject({ autoRun: true, readOnly: true });
+    s = advanceWith(s, { result: { lines: [] } });
+    expect(currentStep(s)).toMatchObject({ autoRun: false, readOnly: true });
+    s = advanceWith(s, { selection: null });
+    expect(currentStep(s)).toMatchObject({ autoRun: false, readOnly: false }); // autoRun ignored on a write
   });
 });

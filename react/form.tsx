@@ -1,7 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { Fragment, useRef, useState, type FormEvent } from "react";
-import { getMcpToolByName } from "../core/config";
-import { dependsOn, isReadOnlyTool } from "../core/form";
+import { getMcpToolByName, isReadOnlyTool } from "../core/config";
+import { dependsOn } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";

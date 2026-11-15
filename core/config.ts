@@ -92,6 +92,11 @@ export function getMcpToolByName(name: string): McpToolMeta | undefined {
   return (_tools.value ?? []).find((t) => t.name === name);
 }
 
+/** True for GET tools or tools annotated readOnlyHint; unknown tools count as writes. */
+export function isReadOnlyTool(tool: McpToolMeta | undefined): boolean {
+  return tool?._meta?.method?.toUpperCase() === "GET" || tool?.annotations?.readOnlyHint === true;
+}
+
 export function loadMcpViews(): Promise<Record<string, ViewEntry>> {
   return load(_views, getCoreConfig().views, "views", {});
 }

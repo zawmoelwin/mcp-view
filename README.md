@@ -379,6 +379,13 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
 | `select` | user picks from a prior result array (`from`) → `selection` |
 | `form`   | collects/edits inputs (schema-derived from the tool)|
 
+**Reads vs writes.** `currentStep()` sets `readOnly: false` on a step whose tool can change
+data (anything but `GET` or a tool annotated `readOnlyHint: true`); confirm before running
+those. `autoRun` only takes effect on read-only steps. On a write it is ignored and the step
+waits for a click, because a re-render or React StrictMode would otherwise run it twice
+without the user seeing it. A `POST` that only calculates, like the rate quote above, can
+auto-run once its tool has `"annotations": { "readOnlyHint": true }` in `mcp-tools.json`.
+
 **Reference syntax** — wire data between steps:
 `$.<stepId>.(input | result | selection).<field>` · `$.params.input.<field>` for the flow's
 entry params. Anything not a `$.`-ref is a literal. Inputs not explicitly mapped are
