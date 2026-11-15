@@ -243,9 +243,12 @@ export type StepDescriptor = {
 };
 
 export type CoreConfig = {
-  tools: string;
-  views: string;
-  flows: string;
+  /** URL of mcp-tools.json, or the tool list itself (no fetch; e.g. mobile/server). */
+  tools: string | McpToolMeta[];
+  /** URL of mcp-views.json, or the views map itself. */
+  views: string | Record<string, ViewEntry>;
+  /** URL of mcp-flows.json, or the flows map itself. */
+  flows: string | Record<string, FlowDef>;
   /** @deprecated Never read; accepted so existing setup code still compiles. */
   groups?: string;
   /** @deprecated Only used by the deprecated getViewKey()/getToolView(). */

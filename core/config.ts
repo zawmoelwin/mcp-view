@@ -47,8 +47,9 @@ export function getCoreConfig(): CoreConfig {
  * Load a JSON file into a slot once. On failure, resolve with the fallback but don't
  * cache it, so the next call retries instead of serving empty data forever.
  */
-function load<T>(slot: Slot<T>, url: string, key: string, fallback: T): Promise<T> {
+function load<T>(slot: Slot<T>, url: string | T, key: string, fallback: T): Promise<T> {
   if (slot.value) return Promise.resolve(slot.value);
+  if (typeof url !== "string") return Promise.resolve((slot.value = url)); // given inline
   if (slot.pending) return slot.pending;
   const gen = _gen;
   slot.pending = (async () => {

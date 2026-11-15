@@ -536,10 +536,16 @@ can supply its own `auth` function and `transport`, using its platform's network
 secure storage, or native SDK. Import `@zawmoelwin/mcp-view/core` to use execution, form
 option loading, and wizard state without a web UI adapter.
 
-Configuration JSON loading currently requires a global `fetch`. In a runtime without
-a browser page origin, provide absolute URLs for `tools`, `views`, and `flows` instead
-of the default `/mcp-*.json` paths. Supplying a transport does not replace configuration
-loading through `fetch`.
+`tools`, `views`, and `flows` each accept either a URL or the data itself. Passing the
+data (for example, JSON bundled with the app) skips `fetch` entirely:
+
+```ts
+import tools from "./mcp-tools.json";
+configureMcpCore({ tools: tools.tools, views: {}, flows: {}, transport });
+```
+
+URLs are loaded with the global `fetch`; in a runtime without a browser page origin, use
+absolute URLs instead of the default `/mcp-*.json` paths.
 
 The supplied React and Vue result views render HTML elements. A native mobile UI needs an
 adapter that renders `currentStep()` and `FormSpec` using native controls and feeds

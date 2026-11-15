@@ -116,4 +116,14 @@ describe("executeTool", () => {
     await executeTool("summarize", { text: "hi", stray: 1 });
     expect(calls[0]).toMatchObject({ tool: "summarize", input: { text: "hi" }, method: "", path: "" });
   });
+
+  it("accepts tool definitions inline, without fetching", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const calls: ToolRequest[] = [];
+    await configureMcpCore({ tools: [tool], views: {}, flows: {}, transport: async (req) => (calls.push(req), "ok") });
+    await executeTool("update_order", { order_id: "7" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(calls[0].path).toBe("/api/v1/orders/7");
+  });
 });
