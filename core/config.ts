@@ -27,6 +27,7 @@ export function configureMcpCore(cfg: CoreInput): Promise<void> {
     groups: cfg.groups,
     fallbackView: cfg.fallbackView ?? "GenericListToolView",
     stripPathPrefix: cfg.stripPathPrefix ?? "",
+    keepResultsLocal: cfg.keepResultsLocal ?? false,
     auth: cfg.auth,
     transport: cfg.transport,
   };
@@ -34,6 +35,14 @@ export function configureMcpCore(cfg: CoreInput): Promise<void> {
   _gen++;
   // Preload so synchronous getMcpToolByName()/getViewEntry() have data when rendering.
   return Promise.all([loadMcpTools(), loadMcpViews(), loadMcpFlows()]).then(() => {});
+}
+
+/**
+ * What to send back to the model for a tool result: the result itself in LLM mode,
+ * undefined when keepResultsLocal is set (nothing goes into the chat history).
+ */
+export function resultForModel(result: unknown): unknown {
+  return getCoreConfig().keepResultsLocal ? undefined : result;
 }
 
 export function getCoreConfig(): CoreConfig {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { configureMcpCore, loadMcpTools } from "../core/config";
+import { configureMcpCore, loadMcpTools, resultForModel } from "../core/config";
 import { executeTool } from "../core/executor";
 import type { McpToolMeta, ToolRequest } from "../core/types";
 
@@ -125,5 +125,13 @@ describe("executeTool", () => {
     await executeTool("update_order", { order_id: "7" });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(calls[0].path).toBe("/api/v1/orders/7");
+  });
+
+  it("keepResultsLocal withholds results from the model; LLM mode passes them through", async () => {
+    const t = async () => null;
+    await configureMcpCore({ tools: [], views: {}, flows: {}, transport: t });
+    expect(resultForModel({ rows: [1] })).toEqual({ rows: [1] });
+    await configureMcpCore({ tools: [], views: {}, flows: {}, transport: t, keepResultsLocal: true });
+    expect(resultForModel({ rows: [1] })).toBeUndefined();
   });
 });

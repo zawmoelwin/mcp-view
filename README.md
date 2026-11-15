@@ -762,6 +762,37 @@ if (step.kind === "select") {
 // state.status === "done" when the last step completes
 ```
 
+### Use a decision model (e.g. JEV) instead of an LLM
+
+A decision model such as [JEV](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
+picks from a fixed list and returns typed values; it doesn't chat or analyse data. That
+covers apps that only run MCP tools, open wizards or menu links, and show pre-written
+reports:
+
+1. The backend gives the model the user's message and the choices: real tools,
+   `getFlowsAsTools()`, and report tools.
+2. The model returns an intent, e.g. `{ "tool_name": "sales_report", "params": { "month": "2026-10" } }`.
+3. The client runs it with `buildWizard(intent)` and `executeTool`, and renders the result
+   with `getToolDisplay` (tables and charts come from `mcp-views.json`, not the model).
+4. The result stays on the client. With an LLM it goes back into the chat history so the
+   model can analyse or chart it; a decision model never reads it, so don't send it.
+
+Set this with `keepResultsLocal`, and route results through `resultForModel()` in your
+chat code so the same code works in both modes:
+
+```ts
+configureMcpCore({ transport, keepResultsLocal: true });   // decision-model mode
+
+const result = await executeTool(step.toolName!, values);
+render(getToolDisplay(step.toolName!, result));             // always shown to the user
+const forModel = resultForModel(result);                    // undefined when kept local
+if (forModel !== undefined) history.push({ role: "tool", content: forModel });
+```
+
+Keeping results local means report data never reaches the model provider and requests
+don't grow with result size. The trade-off: questions about the data ("which region
+dropped most?") need a pre-written report tool or an LLM.
+
 ### Advertise flows to the LLM (pseudo-MCP)
 
 ```ts
@@ -823,7 +854,7 @@ new wizard state; prevent any further network calls once the current state is do
 ## 4. Public API
 
 **`core/`** (agnostic)
-- `configureMcpCore(cfg)`, `getCoreConfig()` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
+- `configureMcpCore(cfg)`, `getCoreConfig()`, `resultForModel(result)` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`

@@ -4,6 +4,7 @@
 export {
   configureMcpCore,
   getCoreConfig,
+  resultForModel,
   loadMcpTools,
   loadMcpViews,
   loadMcpFlows,

@@ -256,6 +256,12 @@ export type CoreConfig = {
   /** Leading prefix stripped from every tool `_meta.path` before the transport sees it,
    *  e.g. "/api/v1" when your HTTP client already adds it. "" (default) = paths as-is. */
   stripPathPrefix: string;
+  /**
+   * true when a decision model (e.g. JEV) picks tools: results are shown on the client
+   * only and never sent back into the chat history. false (default) = LLM mode, where
+   * results go back so the model can analyse or chart them. Read via resultForModel().
+   */
+  keepResultsLocal: boolean;
   /** Optional per-call authentication that returns final headers and body. */
   auth?: AuthProvider;
   transport: Transport;
