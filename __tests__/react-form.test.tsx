@@ -129,6 +129,20 @@ describe("ToolForm", () => {
     expect(readOnly).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps blocking submits when the form remounts mid-submit", async () => {
+    let finish!: () => void;
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const spec: FormSpec = { tool: "save", fields: [{ name: "id", type: "integer" }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await submit();
+    // A new prefill remounts the inner form while the first submit is still running.
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 2 }} onSubmit={onSubmit} />));
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+  });
+
   it.each([false, true])("shows a submission failure and allows retry (async: %s)", async (asyncFailure) => {
     const onSubmit = vi.fn()
       .mockImplementationOnce(() => {

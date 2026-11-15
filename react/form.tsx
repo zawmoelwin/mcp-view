@@ -21,12 +21,36 @@ export type ToolFormProps = {
 
 const isEmpty = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
 
+type Guard = {
+  submission: ReturnType<typeof createSubmission<[Values], void>>;
+  status: SubmissionState;
+  setStatus: (status: SubmissionState) => void;
+};
+
 export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
+  // The submission guard lives here, outside the keyed Form, so a remount while a submit
+  // is in flight (parent passes a new prefill) can't reset it and allow a second submit.
+  const [status, setStatus] = useState<SubmissionState>({ pending: false, error: null });
+  const submitCallback = useRef(props.onSubmit);
+  submitCallback.current = props.onSubmit;
+  const [submission] = useState(() => createSubmission(
+    (input: Values) => submitCallback.current(input),
+    setStatus,
+  ));
   // Compare JSON contents so equivalent objects from a parent render preserve edits.
-  return <Form key={JSON.stringify([spec, initial])} spec={spec} initial={initial} {...props} />;
+  return (
+    <Form
+      key={JSON.stringify([spec, initial])}
+      spec={spec}
+      initial={initial}
+      {...props}
+      guard={{ submission, status, setStatus }}
+    />
+  );
 }
 
-function Form({ spec, initial, submitLabel, confirmWrites = true, onSubmit }: ToolFormProps) {
+function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolFormProps & { guard: Guard }) {
+  const { submission, status, setStatus } = guard;
   // Labels in the spec come from the model and can say anything ("Search" on a refund);
   // the tool's identity and description come from mcp-tools.json.
   const tool = getMcpToolByName(spec.tool);
@@ -37,13 +61,6 @@ function Form({ spec, initial, submitLabel, confirmWrites = true, onSubmit }: To
     for (const field of spec.fields) if (field.default !== undefined) defaults[field.name] = field.default;
     return { ...defaults, ...initial };
   });
-  const [status, setStatus] = useState<SubmissionState>({ pending: false, error: null });
-  const submitCallback = useRef(onSubmit);
-  submitCallback.current = onSubmit;
-  const [submission] = useState(() => createSubmission(
-    (input: Values) => submitCallback.current(input),
-    setStatus,
-  ));
 
   const setField = (name: string, value: unknown) => {
     setConfirming(false); // the user confirmed the old values, not these
