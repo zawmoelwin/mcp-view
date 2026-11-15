@@ -716,6 +716,10 @@ annotation `readOnlyHint: true` (for example, a `POST /search` endpoint). Option
 soon as the form renders, without a click, so a manipulated `FormSpec` must not be able to
 trigger a write. Other tools are refused with an error shown in the picker.
 
+Values in `initial` that have no matching field (for example, params the model put in the
+intent) are still submitted, so `ToolForm` lists them read-only under "Also sent". The
+user sees everything the call will receive.
+
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
 import { ToolForm } from "@/lib/mcp-framework/react";

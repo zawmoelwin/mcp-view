@@ -1,5 +1,5 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
-import { useRef, useState, type FormEvent } from "react";
+import { Fragment, useRef, useState, type FormEvent } from "react";
 import { dependsOn } from "../core/form";
 import { createSubmission, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
@@ -70,6 +70,12 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
     }
   };
 
+  // Prefilled values with no field (e.g. from the intent's params) are still submitted,
+  // so show them; otherwise an LLM could attach an unseen `amount` or `force: true`.
+  const extra = Object.keys(values).filter(
+    (name) => values[name] !== undefined && !spec.fields.some((field) => field.name === name),
+  );
+
   return (
     <form onSubmit={submit} aria-busy={status.pending}>
       {spec.fields.map((field) => {
@@ -90,6 +96,19 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
           </fieldset>
         );
       })}
+      {extra.length > 0 && (
+        <fieldset disabled>
+          <legend>Also sent</legend>
+          <dl>
+            {extra.map((name) => (
+              <Fragment key={name}>
+                <dt>{name}</dt>
+                <dd>{JSON.stringify(values[name])}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </fieldset>
+      )}
       {status.error && <p role="alert">{status.error}</p>}
       <button type="submit" disabled={status.pending}>{submitLabel ?? spec.submitLabel ?? "Submit"}</button>
     </form>

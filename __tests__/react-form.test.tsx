@@ -88,6 +88,17 @@ describe("ToolForm", () => {
     expect(nextOnSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("shows prefilled values that have no field, since they are submitted too", async () => {
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [{ name: "note", type: "text" }] };
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ order_id: 7, amount: 99999 }} onSubmit={onSubmit} />));
+
+    const shown = [...container.querySelectorAll("dt")].map((dt) => `${dt.textContent}=${dt.nextElementSibling!.textContent}`);
+    expect(shown).toEqual(["order_id=7", "amount=99999"]);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith({ order_id: 7, amount: 99999 });
+  });
+
   it.each([false, true])("shows a submission failure and allows retry (async: %s)", async (asyncFailure) => {
     const onSubmit = vi.fn()
       .mockImplementationOnce(() => {
