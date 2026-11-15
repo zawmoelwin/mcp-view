@@ -22,10 +22,15 @@ export function missingDeps(field: FormFieldSpec, values: Record<string, unknown
   return dependsOn(field).filter((d) => values[d] == null || values[d] === "");
 }
 
-/** "name" → row.name; "{sku} · {name}" → filled template. */
+/** Read a dotted path ("customer.name") from a value; undefined if any step is missing. */
+function get(value: unknown, path: string): unknown {
+  return resolveRef(`$.${path}`, value as Record<string, unknown>);
+}
+
+/** "name" → row.name; "{sku} · {customer.name}" → filled template. */
 function formatLabel(label: string, row: Record<string, unknown>): string {
-  if (!label.includes("{")) return String(row[label] ?? "");
-  return label.replace(/\{([^}]+)\}/g, (_, k: string) => String(row[k] ?? ""));
+  if (!label.includes("{")) return String(get(row, label) ?? "");
+  return label.replace(/\{([^}]+)\}/g, (_, k: string) => String(get(row, k) ?? ""));
 }
 
 /**
@@ -57,11 +62,15 @@ export async function loadOptions(
     input[paging.param] = paging.style === "offset" ? (page - 1) * (size ?? 0) : page;
   }
 
-  const list = extractList(await executeTool(source.tool, input)) ?? [];
+  const result = await executeTool(source.tool, input);
+  const found = source.list ? get(result, source.list) : extractList(result);
+  // An explicit path that misses is a spec/backend mismatch; say so instead of showing nothing.
+  if (source.list && !Array.isArray(found)) throw new Error(`${source.tool}: no list at "${source.list}"`);
+  const list = (found as unknown[] | null) ?? [];
   const options = list.map((item) => {
     if (item == null || typeof item !== "object") return { value: item, label: String(item) };
     const row = item as Record<string, unknown>;
-    return { value: row[source.value], label: formatLabel(source.label, row) };
+    return { value: get(row, source.value), label: formatLabel(source.label, row) };
   });
   const hasMore = !!paging && (paging.size ? list.length >= paging.size : list.length > 0);
   return { options, hasMore };

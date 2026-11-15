@@ -56,6 +56,13 @@ describe("form options", () => {
     });
   });
 
+  it("reads rows from a nested list path, with dotted value and label fields", async () => {
+    await setup(() => ({ data: { customers: [{ ref: { id: 9 }, name: "Acme", addr: { city: "Yangon" } }] } }));
+    const nested: OptionSource = { tool: "list_customers", list: "data.customers", value: "ref.id", label: "{name} ({addr.city})" };
+    expect((await loadOptions(nested, {})).options).toEqual([{ value: 9, label: "Acme (Yangon)" }]);
+    await expect(loadOptions({ ...nested, list: "data.missing" }, {})).rejects.toThrow('no list at "data.missing"');
+  });
+
   it("stops paging on a short page, and supports offset paging", async () => {
     const calls = await setup(() => [{ id: 3, name: "Cee" }]);
     const offset: OptionSource = { ...customers, label: "name", paging: { param: "offset", style: "offset", size: 2 } };

@@ -118,9 +118,12 @@ export type FormOption = { value: unknown; label: string };
 /** Fetch a field's options from a tool at render time (long or dependent lists). */
 export type OptionSource = {
   tool: string;
-  /** row field sent as the value */
+  /** dotted path to the rows in the response, e.g. "data.customers"; default: the
+   *  response itself, or its items/data/results/rows */
+  list?: string;
+  /** row field sent as the value (dotted paths allowed, e.g. "customer.id") */
   value: string;
-  /** row field shown to the user, or a template like "{sku} · {name}" */
+  /** row field shown to the user, or a template like "{sku} · {customer.name}" */
   label: string;
   /** param on `tool` that filters by the search text */
   search?: string;

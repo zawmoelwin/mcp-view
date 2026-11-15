@@ -203,7 +203,8 @@ it returns the needed IDs and labels. For example, `list_customers` could map to
 
 Declare `q`, `page`, and `limit` in that tool's `inputSchema.properties`, with
 `_in: "query"`. The executor drops undeclared inputs. The client accepts a bare array
-or a top-level list under `items`, `data`, `results`, or `rows`. Return stable scalar IDs
+or a top-level list under `items`, `data`, `results`, or `rows`; for any other shape the
+`FormSpec` source names the path with `list` (e.g. `"data.customers"`). Return stable scalar IDs
 with consistent types, and only the row fields the picker needs.
 
 Support server-side search and bounded page sizes for large lists. Use a stable sort
@@ -698,8 +699,10 @@ result as a `form` intent:
 **Inline `options` vs `source`:** inline options are searched and paged in the browser.
 Use `source` when the list is too long to inline or depends on another field: the UI calls
 the tool with the search text and page, and re-fetches when a `$.field` in `params`
-changes (clearing the stale choice). `label` is a row field or a template like
-`"{sku} · {name}"`. `paging.style` is `"page"` (1-based, default) or `"offset"` (needs
+changes (clearing the stale choice). `value` and `label` accept dotted paths
+(`"customer.id"`), and `label` can be a template like `"{sku} · {customer.name}"`. If the
+rows aren't the response itself or under `items`/`data`/`results`/`rows`, set `list` to
+their path, e.g. `"list": "data.customers"`. `paging.style` is `"page"` (1-based, default) or `"offset"` (needs
 `size`).
 
 A `source` tool must be read-only: `_meta.method` is `GET`, or the tool has the MCP
