@@ -10,7 +10,11 @@ function fillPath(path: string, input: Record<string, unknown>): string {
   // Values come from the LLM/user — encode so "../x" or "1?y=2" can't change the endpoint.
   return path.replace(/\{([^}]+)\}/g, (_, key) => {
     if (input[key] == null || input[key] === "") throw new Error(`Missing path param: ${key}`);
-    return encodeURIComponent(String(input[key]));
+    const value = String(input[key]);
+    // encodeURIComponent leaves dots alone, and URLs resolve "." / ".." segments:
+    // /orders/{id}/cancel with id ".." would become /cancel.
+    if (value === "." || value === "..") throw new Error(`Invalid path param ${key}: "${value}"`);
+    return encodeURIComponent(value);
   });
 }
 

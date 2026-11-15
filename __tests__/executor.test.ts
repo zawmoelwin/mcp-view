@@ -46,6 +46,12 @@ describe("executeTool", () => {
     expect(calls[0].path).toBe("/api/v1/orders/..%2Fadmin%3Fx%3D1");
   });
 
+  it.each([".", ".."])("rejects the dot segment %j as a path param", async (id) => {
+    const calls = setup();
+    await expect(executeTool("update_order", { order_id: id })).rejects.toThrow(`Invalid path param order_id: "${id}"`);
+    expect(calls).toHaveLength(0);
+  });
+
   it("throws on a missing path param instead of sending a literal {key}", async () => {
     setup();
     await expect(executeTool("update_order", {})).rejects.toThrow("Missing path param: order_id");
