@@ -67,6 +67,8 @@ export type McpToolMeta = {
     required?: string[];
   };
   _meta: { method: string; path: string; tags?: string[] };
+  /** Standard MCP tool annotations; `readOnlyHint` marks a tool safe to call without user action. */
+  annotations?: { readOnlyHint?: boolean; [k: string]: unknown };
 };
 
 /**

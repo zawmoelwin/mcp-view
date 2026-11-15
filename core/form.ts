@@ -5,6 +5,7 @@
  * other fields for the LLM to inline.
  */
 import { extractList } from "./display";
+import { loadMcpTools } from "./config";
 import { executeTool } from "./executor";
 import { resolveRef } from "./wizard";
 import type { FormFieldSpec, FormOption, OptionSource } from "./types";
@@ -36,6 +37,13 @@ export async function loadOptions(
   values: Record<string, unknown>,
   { search = "", page = 1 }: { search?: string; page?: number } = {},
 ): Promise<{ options: FormOption[]; hasMore: boolean }> {
+  // Options load as soon as a form renders, with no click. The FormSpec comes from the
+  // LLM, so a prompt-injected spec must not be able to trigger a write this way.
+  const tool = (await loadMcpTools()).find((t) => t.name === source.tool);
+  if (tool && tool._meta?.method?.toUpperCase() !== "GET" && tool.annotations?.readOnlyHint !== true) {
+    throw new Error(`${source.tool} is not read-only; option sources must be GET or readOnlyHint tools`);
+  }
+
   const input: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(source.params ?? {})) input[k] = resolveRef(v, values);
   if (source.search && search) input[source.search] = search;

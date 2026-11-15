@@ -688,6 +688,11 @@ changes (clearing the stale choice). `label` is a row field or a template like
 `"{sku} · {name}"`. `paging.style` is `"page"` (1-based, default) or `"offset"` (needs
 `size`).
 
+A `source` tool must be read-only: `_meta.method` is `GET`, or the tool has the MCP
+annotation `readOnlyHint: true` (for example, a `POST /search` endpoint). Options load as
+soon as the form renders, without a click, so a manipulated `FormSpec` must not be able to
+trigger a write. Other tools are refused with an error shown in the picker.
+
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
 import { ToolForm } from "@/lib/mcp-framework/react";

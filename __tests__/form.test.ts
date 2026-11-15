@@ -15,7 +15,12 @@ const tool = (name: string, params: string[]): McpToolMeta => ({
 
 async function setup(respond: (req: ToolRequest) => unknown) {
   const calls: ToolRequest[] = [];
-  const tools = [tool("list_customers", ["q", "page", "limit", "offset"]), tool("get_order_lines", ["order_id"])];
+  const tools = [
+    tool("list_customers", ["q", "page", "limit", "offset"]),
+    tool("get_order_lines", ["order_id"]),
+    { ...tool("delete_order", ["order_id"]), _meta: { method: "DELETE", path: "/delete_order" } },
+    { ...tool("search_customers", ["q"]), _meta: { method: "POST", path: "/search" }, annotations: { readOnlyHint: true } },
+  ];
   vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(url.includes("tools") ? { tools } : {})));
   await configureMcpCore({ transport: async (req) => (calls.push(req), respond(req)) });
   vi.unstubAllGlobals();
@@ -31,6 +36,16 @@ const customers: OptionSource = {
 };
 
 describe("form options", () => {
+  it("refuses option sources that could write, since they load without a click", async () => {
+    const calls = await setup(() => []);
+    const del: OptionSource = { tool: "delete_order", value: "id", label: "id", params: { order_id: 7 } };
+    await expect(loadOptions(del, {})).rejects.toThrow("delete_order is not read-only");
+    expect(calls).toHaveLength(0);
+    // A POST search endpoint is allowed when the tool is annotated read-only.
+    await loadOptions({ tool: "search_customers", value: "id", label: "name" }, {});
+    expect(calls).toHaveLength(1);
+  });
+
   it("sends search + page params and maps rows with the label template", async () => {
     const calls = await setup(() => ({ items: [{ id: 1, name: "Acme", city: "Yangon" }, { id: 2, name: "Beta", city: "Mandalay" }] }));
     const r = await loadOptions(customers, {}, { search: "a", page: 2 });
