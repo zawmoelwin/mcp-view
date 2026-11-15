@@ -69,6 +69,11 @@ function load<T>(slot: Slot<T>, url: string, key: string, fallback: T): Promise<
   return slot.pending;
 }
 
+/** Own-key lookup: names come from the LLM, and "constructor" must not find Object. */
+function own<T>(map: Record<string, T> | null, key: string): T | undefined {
+  return map && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 export function loadMcpTools(): Promise<McpToolMeta[]> {
   return load(_tools, getCoreConfig().tools, "tools", []);
 }
@@ -88,7 +93,7 @@ export function getViewKey(toolName: string): string {
 
 /** The raw mcp-views.json entry for a tool (used by resolveView). */
 export function getViewEntry(toolName: string): ViewEntry | undefined {
-  return (_views.value ?? {})[toolName];
+  return own(_views.value, toolName);
 }
 
 export function loadMcpFlows(): Promise<Record<string, FlowDef>> {
@@ -96,7 +101,7 @@ export function loadMcpFlows(): Promise<Record<string, FlowDef>> {
 }
 
 export function getFlow(name: string): FlowDef | undefined {
-  return (_flows.value ?? {})[name];
+  return own(_flows.value, name);
 }
 
 export function getFlows(): Record<string, FlowDef> {

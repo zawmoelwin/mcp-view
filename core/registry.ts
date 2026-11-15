@@ -29,7 +29,8 @@ export function createRegistry<C>() {
 
     /** Resolve a component NAME to a component, or null if unknown. */
     resolve(name: string | undefined): C | null {
-      return (name && components[name]) || null;
+      // Own keys only: an LLM-chosen name like "constructor" must not resolve to Object.
+      return (name && Object.hasOwn(components, name) && components[name]) || null;
     },
   };
 }
