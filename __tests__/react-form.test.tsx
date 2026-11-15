@@ -83,7 +83,13 @@ describe("ToolForm", () => {
     await act(async () => finish());
     expect(form.getAttribute("aria-busy")).toBe("false");
     expect(container.querySelector<HTMLInputElement>("input")!.value).toBe("Keep this value");
-    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+    // Success locks the form: a second click must not repeat the action.
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("Submitted");
+    await submit();
+    expect(nextOnSubmit).not.toHaveBeenCalled();
+
+    await act(async () => root.render(<ToolForm confirmWrites={false} allowResubmit spec={spec} onSubmit={nextOnSubmit} />));
     await click(container.querySelector('button[type="submit"]')!);
     expect(nextOnSubmit).toHaveBeenCalledTimes(1);
   });

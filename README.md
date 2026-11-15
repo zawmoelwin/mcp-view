@@ -726,6 +726,10 @@ description from `mcp-tools.json`. For a tool that isn't read-only, the first su
 asks for confirmation and the second runs it; editing a value withdraws the
 confirmation. Pass `confirmWrites={false}` to skip this.
 
+After a successful submit the form locks and shows "Submitted", so a second click can't
+repeat the action. A failed submit stays editable for a retry. Pass `allowResubmit` for
+forms meant to run repeatedly, such as a search.
+
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
 import { ToolForm } from "@/lib/mcp-framework/react";
@@ -883,7 +887,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 **`react/`** (adapter)
 - `configureMcpReact(cfg)`
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
-- `<ToolForm spec initial? submitLabel? confirmWrites? onSubmit />` — renders an LLM-built `FormSpec`
+- `<ToolForm spec initial? submitLabel? confirmWrites? allowResubmit? onSubmit />` — renders an LLM-built `FormSpec`
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 

@@ -16,6 +16,9 @@ export type ToolFormProps = {
   submitLabel?: string;
   /** Ask for confirmation before running a tool that isn't read-only (default true). */
   confirmWrites?: boolean;
+  /** Keep the form usable after a successful submit (default false: it locks, so a
+   *  second click can't repeat the action). */
+  allowResubmit?: boolean;
   onSubmit: (values: Values) => void | Promise<void>;
 };
 
@@ -49,8 +52,17 @@ export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
   );
 }
 
-function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolFormProps & { guard: Guard }) {
+function Form({
+  spec,
+  initial,
+  submitLabel,
+  confirmWrites = true,
+  allowResubmit = false,
+  guard,
+}: ToolFormProps & { guard: Guard }) {
   const { submission, status, setStatus } = guard;
+  const [done, setDone] = useState(false);
+  const locked = status.pending || (done && !allowResubmit);
   // Labels in the spec come from the model and can say anything ("Search" on a refund);
   // the tool's identity and description come from mcp-tools.json.
   const tool = getMcpToolByName(spec.tool);
@@ -82,7 +94,7 @@ function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolF
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (submission.state.pending) return;
+    if (submission.state.pending || (done && !allowResubmit)) return;
     // Pickers cannot use native required validation; JSON validity is checked by the browser.
     const missing = spec.fields.filter((field) => field.required && isEmpty(values[field.name]));
     if (missing.length > 0) {
@@ -96,6 +108,7 @@ function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolF
     setConfirming(false);
     try {
       await submission.run(values);
+      setDone(true);
     } catch {
       // The controller reports the error through setStatus for rendering below.
     }
@@ -112,7 +125,7 @@ function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolF
       {spec.fields.map((field) => {
         const props = { field, value: values[field.name], onChange: (value: unknown) => setField(field.name, value) };
         return (
-          <fieldset key={field.name} title={field.description} disabled={status.pending}>
+          <fieldset key={field.name} title={field.description} disabled={locked}>
             <legend>
               {field.label ?? field.name}
               {field.required && " *"}
@@ -149,13 +162,14 @@ function Form({ spec, initial, submitLabel, confirmWrites = true, guard }: ToolF
           This can change data. Check the values above, then confirm to run <code>{spec.tool}</code>.
         </p>
       )}
+      {done && !status.pending && !status.error && <p role="status">Submitted</p>}
       {status.error && <p role="alert">{status.error}</p>}
       {confirming && (
         <button type="button" onClick={() => setConfirming(false)}>
           Back
         </button>
       )}
-      <button type="submit" disabled={status.pending}>
+      <button type="submit" disabled={locked}>
         {confirming ? "Confirm" : (submitLabel ?? spec.submitLabel ?? "Submit")}
       </button>
     </form>
