@@ -28,6 +28,7 @@ export function configureMcpCore(cfg: CoreInput): Promise<void> {
     fallbackView: cfg.fallbackView ?? "GenericListToolView",
     stripPathPrefix: cfg.stripPathPrefix ?? "",
     keepResultsLocal: cfg.keepResultsLocal ?? false,
+    allowMidFlowWrites: cfg.allowMidFlowWrites ?? [],
     auth: cfg.auth,
     transport: cfg.transport,
   };
@@ -90,6 +91,11 @@ export function loadMcpTools(): Promise<McpToolMeta[]> {
 
 export function getMcpToolByName(name: string): McpToolMeta | undefined {
   return (_tools.value ?? []).find((t) => t.name === name);
+}
+
+/** Whether the host lets a model procedure run this writing tool before its last step. */
+export function allowsMidFlowWrite(toolName: string): boolean {
+  return _config?.allowMidFlowWrites.includes(toolName) ?? false;
 }
 
 /** True for GET tools or tools annotated readOnlyHint; unknown tools count as writes. */

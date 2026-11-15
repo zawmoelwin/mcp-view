@@ -270,6 +270,13 @@ export type CoreConfig = {
    * results go back so the model can analyse or chart them. Read via resultForModel().
    */
   keepResultsLocal: boolean;
+  /**
+   * Tools a model-built procedure may run before its last step even though they write,
+   * e.g. ["create_refund_reason"] so a user can add a missing reason mid-refund. Every
+   * other write must be the last step. Host-set on purpose: if the procedure could
+   * allow this itself, an injected prompt could slip a write into the middle.
+   */
+  allowMidFlowWrites: string[];
   /** Optional per-call authentication that returns final headers and body. */
   auth?: AuthProvider;
   transport: Transport;

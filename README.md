@@ -386,6 +386,24 @@ waits for a click, because a re-render or React StrictMode would otherwise run i
 without the user seeing it. A `POST` that only calculates, like the rate quote above, can
 auto-run once its tool has `"annotations": { "readOnlyHint": true }` in `mcp-tools.json`.
 
+**Model procedures read first and write last.** In a `{ procedure: [...] }` intent, every
+step before the last must be read-only: searches and lookups gather the data, the user fills
+in the fields, and only the final step, which the user confirms, changes data.
+`buildWizard` rejects a procedure with a write in the middle. Flows you author in
+`mcp-flows.json` are trusted and have no ordering rule.
+
+When a user genuinely needs to change something mid-flow, such as adding a refund reason
+that doesn't exist yet, list that tool in the host config:
+
+```ts
+configureMcpCore({ transport, allowMidFlowWrites: ["create_refund_reason"] });
+```
+
+The model can then put `create_refund_reason` before the final refund step. It still
+waits for the user's click, and `readOnly: false` on its step tells your UI to confirm it.
+This is a host setting rather than a flag on the procedure because the procedure comes from
+the model; if it could allow mid-flow writes itself, an injected prompt could slip one in.
+
 **Reference syntax** — wire data between steps:
 `$.<stepId>.(input | result | selection).<field>` · `$.params.input.<field>` for the flow's
 entry params. Anything not a `$.`-ref is a literal. Inputs not explicitly mapped are

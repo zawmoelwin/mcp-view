@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { __primeFlowsForTest, __primeToolsForTest, getFlow } from "../core/config";
+import { __primeFlowsForTest, __primeToolsForTest, configureMcpCore, getFlow } from "../core/config";
 import { buildWizard, flowToTool, getFlowsAsTools } from "../core/dispatch";
 import { currentStep } from "../core/wizard";
 import type { FlowDef, McpToolMeta } from "../core/types";
@@ -24,7 +24,14 @@ const realTool: McpToolMeta = {
 
 beforeEach(() => {
   __primeFlowsForTest({ update_order_carrier: flow });
-  __primeToolsForTest([realTool]);
+  // Read-only stand-ins for the tool names the step-id tests use; update_order writes.
+  const reader = (name: string): McpToolMeta => ({ ...realTool, name, _meta: { method: "GET", path: `/${name}` } });
+  __primeToolsForTest([
+    realTool,
+    ...["list_customers", "foo", "foo_2", "bar", "params"].map(reader),
+    { ...realTool, name: "update_order", _meta: { method: "PATCH", path: "/orders/{id}" } },
+    { ...realTool, name: "create_refund_reason", _meta: { method: "POST", path: "/refund-reasons" } },
+  ]);
 });
 
 describe("pseudo-MCP dispatch", () => {
@@ -93,5 +100,37 @@ describe("pseudo-MCP dispatch", () => {
       { tool: "foo", id: "same" },
       { tool: "bar", id: "same" },
     ] })).toThrow('"same" is used more than once');
+  });
+
+  it("lets a model procedure write only in its last step", () => {
+    expect(() => buildWizard({ procedure: [
+      { tool: "update_order" },
+      { tool: "list_customers" },
+    ] })).toThrow('Procedure step "update_order" runs update_order, which can change data');
+    // A form step is checked by the tool its form runs, not just the step's tool.
+    expect(() => buildWizard({ procedure: [
+      { tool: "list_customers", kind: "form", form: { tool: "update_order", fields: [] } },
+      { tool: "get_customer" },
+    ] })).toThrow("runs update_order");
+    // Reads first, write last: allowed.
+    expect(buildWizard({ procedure: [{ tool: "list_customers" }, { tool: "update_order" }] }).flow.steps).toHaveLength(2);
+  });
+
+  it("allows a mid-flow write only for tools the host lists in allowMidFlowWrites", async () => {
+    const refund = { procedure: [
+      { tool: "list_customers" },
+      { tool: "create_refund_reason" }, // user adds a missing reason mid-refund
+      { tool: "update_order" },
+    ] };
+    expect(() => buildWizard(refund)).toThrow("runs create_refund_reason");
+    await configureMcpCore({ tools: [], views: {}, flows: {}, transport: async () => null,
+      allowMidFlowWrites: ["create_refund_reason"] });
+    __primeToolsForTest([
+      { ...realTool, name: "list_customers", _meta: { method: "GET", path: "/c" } },
+      { ...realTool, name: "create_refund_reason", _meta: { method: "POST", path: "/r" } },
+      { ...realTool, name: "update_order", _meta: { method: "PATCH", path: "/o" } },
+    ]);
+    const steps = buildWizard(refund).flow.steps;
+    expect(steps.map((s) => s.tool)).toEqual(["list_customers", "create_refund_reason", "update_order"]);
   });
 });

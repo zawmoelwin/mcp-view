@@ -68,12 +68,16 @@ export function resolveStepInputs(step: FlowStep, ctx: WizardContext): Record<st
   return out;
 }
 
+/** Tools a step can run: none for a select, else its tool and its form's tool. */
+export function stepTools(step: FlowStep): string[] {
+  if (step.kind === "select") return [];
+  return [step.tool, step.form?.tool].filter((t): t is string => !!t);
+}
+
 export function currentStep(state: WizardState): StepDescriptor {
   const step = state.flow.steps[state.stepIndex];
   const terminal = state.stepIndex >= state.flow.steps.length - 1;
-  // A select step calls nothing. Otherwise every tool the step can run must be read-only.
-  const tools = [step.tool, step.form?.tool].filter((t): t is string => !!t);
-  const readOnly = tools.every((t) => isReadOnlyTool(getMcpToolByName(t)));
+  const readOnly = stepTools(step).every((t) => isReadOnlyTool(getMcpToolByName(t)));
   return {
     stepId: step.id,
     kind: step.kind,

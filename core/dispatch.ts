@@ -6,14 +6,15 @@
  * and returns a WizardState for the reducer to run:
  *
  *   - name is a flow            → hijack: run the pre-authored multi-step procedure
- *   - intent carries a procedure → run that ad-hoc procedure
+ *   - intent carries a procedure → run that ad-hoc procedure (writes only in the last
+ *                                  step, unless the host allows the tool mid-flow)
  *   - intent carries a form      → one-step flow rendering that LLM-built form
  *   - name is a single tool      → one-step flow (just a form)
  *
  * All four entry shapes collapse to a WizardState; the UI never special-cases them.
  */
-import { getFlow, getFlows, getMcpToolByName } from "./config";
-import { createWizard } from "./wizard";
+import { allowsMidFlowWrite, getFlow, getFlows, getMcpToolByName, isReadOnlyTool } from "./config";
+import { createWizard, stepTools } from "./wizard";
 import type { FlowDef, FlowStep, FormSpec, McpToolMeta, WizardState } from "./types";
 
 /** An ad-hoc procedure step proposed by the LLM (option 2). */
@@ -120,7 +121,20 @@ export function buildWizard(intent: McpIntent): WizardState {
     return createWizard({ label: form.label ?? form.tool, steps: [step] }, intent.params ?? {});
   }
   if ("procedure" in intent) {
-    return createWizard(procedureToFlow(intent.procedure, intent.label), intent.params ?? {});
+    const flow = procedureToFlow(intent.procedure, intent.label);
+    // Model procedures read first and write last: earlier steps gather data and the
+    // user's input, the final (confirmed) step changes data. Writes needed mid-flow,
+    // like adding a missing refund reason, must be allowed by the host config.
+    flow.steps.slice(0, -1).forEach((step) => {
+      for (const tool of stepTools(step)) {
+        if (isReadOnlyTool(getMcpToolByName(tool)) || allowsMidFlowWrite(tool)) continue;
+        throw new Error(
+          `Procedure step "${step.id}" runs ${tool}, which can change data; only the last step ` +
+            "may write unless the tool is listed in allowMidFlowWrites",
+        );
+      }
+    });
+    return createWizard(flow, intent.params ?? {});
   }
   const flow = getFlow(intent.tool_name);
   if (flow) return createWizard(flow, intent.params ?? {}); // pseudo-MCP → hijack
