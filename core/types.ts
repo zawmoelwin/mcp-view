@@ -4,7 +4,13 @@
 
 /** A transport-neutral description of the HTTP call a tool maps to. */
 export type ToolRequest = {
+  /** MCP tool name; route on this to call an MCP server's tools/call instead of HTTP. */
+  tool: string;
+  /** The tool's declared params, unsplit (the MCP `arguments`). Undeclared inputs are dropped. */
+  input: Record<string, unknown>;
+  /** HTTP method from `_meta`; "" when the tool has no `_meta`. */
   method: string;
+  /** `_meta.path` with params filled in; "" when the tool has no `_meta`. */
   path: string;
   query: Record<string, unknown>;
   /** Prepared tool payload, or the host auth function's replacement payload. */
@@ -66,7 +72,8 @@ export type McpToolMeta = {
     >;
     required?: string[];
   };
-  _meta: { method: string; path: string; tags?: string[] };
+  /** HTTP mapping from the OpenAPI generator; omit for plain MCP tools (route on ToolRequest.tool). */
+  _meta?: { method: string; path: string; tags?: string[] };
   /** Standard MCP tool annotations; `readOnlyHint` marks a tool safe to call without user action. */
   annotations?: { readOnlyHint?: boolean; [k: string]: unknown };
 };

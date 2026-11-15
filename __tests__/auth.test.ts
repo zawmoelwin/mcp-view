@@ -37,7 +37,7 @@ describe("request authentication", () => {
     await loadOptions({ tool: tool.name, value: "id", label: "name" }, {});
 
     expect(transport.mock.calls[0][0]).toEqual({
-      method: "GET", path: "/api/customers", query: {}, body: null, headers: { "X-Custom-Token": "first" },
+      tool: tool.name, input: {}, method: "GET", path: "/api/customers", query: {}, body: null, headers: { "X-Custom-Token": "first" },
     });
     expect(transport.mock.calls[1][0].headers).toEqual({ "X-Custom-Token": "second" });
     expect(auth).toHaveBeenCalledTimes(2);
@@ -68,6 +68,7 @@ describe("request authentication", () => {
       { method: "PATCH", path: "/orders/a%2Fb", query: { verbose: false } },
     );
     expect(transport).toHaveBeenCalledWith({
+      tool: "update_order", input: { order_id: "a/b", verbose: false, payload: { lines: [1, 2] } },
       method: "PATCH", path: "/orders/a%2Fb", query: { verbose: false }, body: serialized, headers,
     });
     expect(transport.mock.calls[0][0].headers).toBe(headers);

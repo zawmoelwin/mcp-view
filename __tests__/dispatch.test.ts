@@ -32,8 +32,8 @@ describe("pseudo-MCP dispatch", () => {
     const tools = getFlowsAsTools();
     expect(tools).toHaveLength(1);
     expect(tools[0].name).toBe("update_order_carrier");
-    expect(tools[0]._meta.tags).toContain("flow");
-    expect(tools[0]._meta.method).toBe("FLOW");
+    expect(tools[0]._meta!.tags).toContain("flow");
+    expect(tools[0]._meta!.method).toBe("FLOW");
   });
 
   it("derives entry params from declared params", () => {

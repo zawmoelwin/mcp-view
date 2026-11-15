@@ -1,6 +1,7 @@
 /**
- * Tool executor — derives a transport-neutral request from a tool's _meta + schema
- * and hands it to the injected transport. No HTTP client here.
+ * Tool executor — derives a transport-neutral request from a tool's schema (and its
+ * HTTP mapping in _meta, when present) and hands it to the injected transport.
+ * No HTTP client here.
  */
 import { getCoreConfig, loadMcpTools } from "./config";
 import type { McpToolMeta, ToolRequest } from "./types";
@@ -38,15 +39,19 @@ export async function executeTool(
   const tool = tools.find((t) => t.name === toolName);
   if (!tool) throw new Error(`Unknown tool: ${toolName}`);
 
-  const { method, path } = tool._meta;
+  const { method = "", path = "" } = tool._meta ?? {};
   const { stripPathPrefix: prefix, transport } = config;
   // Strip only a whole leading segment: "/api/v1" must not eat "/api/v10/...".
   const stripped =
     prefix && (path === prefix || path.startsWith(prefix + "/")) ? path.slice(prefix.length) : path;
   const filledPath = fillPath(stripped, input);
   const { query, body } = separateParams(tool, input);
+  const props = tool.inputSchema?.properties ?? {};
+  const declared = Object.fromEntries(Object.entries(input).filter(([k]) => Object.hasOwn(props, k)));
 
   const request: ToolRequest = {
+    tool: tool.name,
+    input: declared,
     method,
     path: filledPath,
     query,

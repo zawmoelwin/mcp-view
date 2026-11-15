@@ -259,6 +259,20 @@ Produced from the backend OpenAPI schema (`backend/scripts/generate_mcp_tools.py
 `_in` (`path` | `query` | `body`) tells the executor where each param goes. `_meta`
 drives the actual HTTP call.
 
+`_meta` is optional. A plain MCP tool without it still works: the transport receives
+`ToolRequest.tool` (the tool name) and `ToolRequest.input` (the declared params, not split
+into query/body), with `method` and `path` empty. Route on those to call an MCP server:
+
+```ts
+transport: (req) =>
+  req.path
+    ? httpRequest(req)                                                  // OpenAPI-backed tool
+    : mcpClient.callTool({ name: req.tool, arguments: req.input }),    // plain MCP tool
+```
+
+A plain MCP tool can be a form option `source` only if it has the MCP annotation
+`readOnlyHint: true`, since there's no HTTP method to show it is read-only.
+
 ### `mcp-views.json` — which view renders a tool's result
 
 Maps a **tool name → a display spec**. An entry can be a fixed component, a generic

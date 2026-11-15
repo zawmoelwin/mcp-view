@@ -103,4 +103,17 @@ describe("executeTool", () => {
     expect(oldTransport).not.toHaveBeenCalled();
     expect(newTransport).not.toHaveBeenCalled();
   });
+
+  it("passes plain MCP tools (no _meta) through by name for tools/call routing", async () => {
+    const plain: McpToolMeta = {
+      name: "summarize",
+      description: "",
+      inputSchema: { type: "object", properties: { text: { type: "string" } } },
+    };
+    const calls: ToolRequest[] = [];
+    vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(url.includes("tools") ? { tools: [plain] } : {})));
+    await configureMcpCore({ transport: async (req) => (calls.push(req), "ok") });
+    await executeTool("summarize", { text: "hi", stray: 1 });
+    expect(calls[0]).toMatchObject({ tool: "summarize", input: { text: "hi" }, method: "", path: "" });
+  });
 });
