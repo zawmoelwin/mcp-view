@@ -2,7 +2,7 @@
 import { Fragment, useRef, useState, type FormEvent } from "react";
 import { getMcpToolByName } from "../core/config";
 import { dependsOn, isReadOnlyTool } from "../core/form";
-import { createSubmission, type SubmissionState } from "../core/submission";
+import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
 import { OptionPicker } from "./form/option-picker";
@@ -19,13 +19,14 @@ export type ToolFormProps = {
   /** Keep the form usable after a successful submit (default false: it locks, so a
    *  second click can't repeat the action). */
   allowResubmit?: boolean;
-  onSubmit: (values: Values) => void | Promise<void>;
+  /** Pass `idempotencyKey` on to executeTool; it stays the same across retries of these values. */
+  onSubmit: (values: Values, submit: { idempotencyKey: string }) => void | Promise<void>;
 };
 
 const isEmpty = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
 
 type Guard = {
-  submission: ReturnType<typeof createSubmission<[Values], void>>;
+  submission: ReturnType<typeof createSubmission<[Values, { idempotencyKey: string }], void>>;
   status: SubmissionState;
   setStatus: (status: SubmissionState) => void;
 };
@@ -37,7 +38,7 @@ export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
   const submitCallback = useRef(props.onSubmit);
   submitCallback.current = props.onSubmit;
   const [submission] = useState(() => createSubmission(
-    (input: Values) => submitCallback.current(input),
+    (input: Values, submit: { idempotencyKey: string }) => submitCallback.current(input, submit),
     setStatus,
   ));
   // Compare JSON contents so equivalent objects from a parent render preserve edits.
@@ -62,6 +63,9 @@ function Form({
 }: ToolFormProps & { guard: Guard }) {
   const { submission, status, setStatus } = guard;
   const [done, setDone] = useState(false);
+  // One key per set of values: retries after a failure reuse it, so a request that
+  // reached the server before failing isn't applied twice. Edits start a new one.
+  const idempotencyKey = useRef(newIdempotencyKey());
   const locked = status.pending || (done && !allowResubmit);
   // Labels in the spec come from the model and can say anything ("Search" on a refund);
   // the tool's identity and description come from mcp-tools.json.
@@ -76,6 +80,7 @@ function Form({
 
   const setField = (name: string, value: unknown) => {
     setConfirming(false); // the user confirmed the old values, not these
+    idempotencyKey.current = newIdempotencyKey();
     setValues((previous) => {
       if (Object.is(previous[name], value)) return previous;
       const next = { ...previous, [name]: value };
@@ -107,8 +112,9 @@ function Form({
     }
     setConfirming(false);
     try {
-      await submission.run(values);
+      await submission.run(values, { idempotencyKey: idempotencyKey.current });
       setDone(true);
+      idempotencyKey.current = newIdempotencyKey(); // only reachable again with allowResubmit
     } catch {
       // The controller reports the error through setStatus for rendering below.
     }

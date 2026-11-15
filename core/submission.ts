@@ -33,3 +33,12 @@ export function createSubmission<Args extends unknown[], Result>(
     },
   };
 }
+
+/** A fresh key for one submission; reuse it for that submission's retries. */
+export function newIdempotencyKey(): string {
+  const crypto = globalThis.crypto;
+  if (crypto?.randomUUID) return crypto.randomUUID();
+  // ponytail: non-crypto fallback for runtimes without Web Crypto; unique enough to
+  // dedupe, and the key is not a secret. Use a UUID library there if collisions matter.
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}

@@ -409,11 +409,12 @@ configureMcpCore({
   // Optional: strip this leading prefix from tool paths (our apiRequest already adds it).
   stripPathPrefix: "/api/v1",
   // The core has no HTTP client — the app injects one:
-  transport: ({ method, path, query, body }: ToolRequest) => {
+  transport: ({ method, path, query, body, idempotencyKey }: ToolRequest) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v != null) sp.set(k, String(v));
     const url = `${path}${sp.toString() ? `?${sp}` : ""}`;
-    return apiRequest(url, { method, ...(body ? { body } : {}) });
+    const headers = idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
+    return apiRequest(url, { method, headers, ...(body ? { body } : {}) });
   },
 });
 
@@ -730,6 +731,13 @@ After a successful submit the form locks and shows "Submitted", so a second clic
 repeat the action. A failed submit stays editable for a retry. Pass `allowResubmit` for
 forms meant to run repeatedly, such as a search.
 
+`onSubmit` also receives an `idempotencyKey`. Pass it to `executeTool`; it reaches the
+transport as `ToolRequest.idempotencyKey`, to send as an `Idempotency-Key` header. The key
+stays the same when the user retries after a failure and changes when they edit a value,
+so the backend can store keys it has processed and drop repeats. This covers what the
+client can't see: a request that reached the server before the network failed, transport
+retries, or a second tab. For non-form calls, create one with `newIdempotencyKey()`.
+
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
 import { ToolForm } from "@/lib/mcp-framework/react";
@@ -738,7 +746,8 @@ const step = currentStep(buildWizard(intent));   // intent = { form: {...}, para
 <ToolForm
   spec={step.form!}
   initial={step.inputs}                            // optional prefill over field defaults
-  onSubmit={async (values) => setResult(await executeTool(step.toolName!, values))}
+  onSubmit={async (values, { idempotencyKey }) =>
+    setResult(await executeTool(step.toolName!, values, { idempotencyKey }))}
 />
 ```
 
@@ -874,6 +883,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
+- `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
 - `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`

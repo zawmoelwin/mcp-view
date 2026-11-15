@@ -19,7 +19,7 @@ export {
 } from "./config";
 export { resolveView, matchWhen, extractList, isEmptyResult } from "./display";
 export { executeTool } from "./executor";
-export { createSubmission } from "./submission";
+export { createSubmission, newIdempotencyKey } from "./submission";
 export type { SubmissionState } from "./submission";
 export { dependsOn, missingDeps, loadOptions, isReadOnlyTool } from "./form";
 export { createRegistry } from "./registry";

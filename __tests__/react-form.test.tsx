@@ -7,6 +7,8 @@ import { configureMcpCore } from "../core/config";
 import type { FormSpec, ToolRequest } from "../core/types";
 import { ToolForm } from "../react/form";
 
+const KEY = { idempotencyKey: expect.any(String) };
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -102,7 +104,7 @@ describe("ToolForm", () => {
     const shown = [...container.querySelectorAll("dt")].map((dt) => `${dt.textContent}=${dt.nextElementSibling!.textContent}`);
     expect(shown).toEqual(["order_id=7", "amount=99999"]);
     await submit();
-    expect(onSubmit).toHaveBeenCalledWith({ order_id: 7, amount: 99999 });
+    expect(onSubmit).toHaveBeenCalledWith({ order_id: 7, amount: 99999 }, KEY);
   });
 
   it("shows the real tool and confirms before running one that can write", async () => {
@@ -133,6 +135,22 @@ describe("ToolForm", () => {
     await act(async () => root.render(<ToolForm spec={{ tool: "find_order", fields: [] }} onSubmit={readOnly} />));
     await submit();
     expect(readOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses the idempotency key for retries and starts a new one after an edit", async () => {
+    const onSubmit = vi.fn()
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValue(undefined);
+    const spec: FormSpec = { tool: "save", fields: [{ name: "note", type: "text" }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
+    await submit();
+    await submit(); // retry of the same values
+    await change(container.querySelector("input")!, "changed");
+    await submit();
+    const keys = onSubmit.mock.calls.map((call) => call[1].idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it("keeps blocking submits when the form remounts mid-submit", async () => {
@@ -167,7 +185,7 @@ describe("ToolForm", () => {
 
     await click(container.querySelector('button[type="submit"]')!);
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit).toHaveBeenLastCalledWith({ note: "Keep this value" });
+    expect(onSubmit).toHaveBeenLastCalledWith({ note: "Keep this value" }, KEY);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -184,7 +202,7 @@ describe("ToolForm", () => {
     await click(container.querySelector('input[type="radio"]')!);
     await submit();
 
-    expect(onSubmit).toHaveBeenCalledWith({ country: "B" });
+    expect(onSubmit).toHaveBeenCalledWith({ country: "B" }, KEY);
   });
 
   it("resets values and JSON inputs when the form or prefill changes", async () => {
@@ -196,7 +214,7 @@ describe("ToolForm", () => {
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 2 }} onSubmit={onSubmit} />));
     await submit();
-    expect(onSubmit).toHaveBeenLastCalledWith({ id: 2, data: { version: 1 } });
+    expect(onSubmit).toHaveBeenLastCalledWith({ id: 2, data: { version: 1 } }, KEY);
 
     const nextSpec: FormSpec = { ...spec, tool: "other", fields: [
       spec.fields[0], { name: "data", type: "json", default: { version: 2 } },
@@ -204,7 +222,7 @@ describe("ToolForm", () => {
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={nextSpec} initial={{ id: 3 }} onSubmit={onSubmit} />));
     expect(container.querySelector("textarea")!.value).toBe(JSON.stringify({ version: 2 }, null, 2));
     await submit();
-    expect(onSubmit).toHaveBeenLastCalledWith({ id: 3, data: { version: 2 } });
+    expect(onSubmit).toHaveBeenLastCalledWith({ id: 3, data: { version: 2 } }, KEY);
   });
 
   it("keeps edits when equivalent form and prefill objects are recreated", async () => {
@@ -214,7 +232,7 @@ describe("ToolForm", () => {
     await click(container.querySelector('input[type="radio"]')!);
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={JSON.parse(JSON.stringify(spec))} initial={{ id: 1 }} onSubmit={onSubmit} />));
     await submit();
-    expect(onSubmit).toHaveBeenCalledWith({ id: 2 });
+    expect(onSubmit).toHaveBeenCalledWith({ id: 2 }, KEY);
   });
 
   it("preserves JSON validation and numeric input conversion", async () => {
@@ -237,7 +255,7 @@ describe("ToolForm", () => {
 
     await change(editor, '{"ready":true}');
     await click(container.querySelector('button[type="submit"]')!);
-    expect(onSubmit).toHaveBeenCalledWith({ count: 7, data: { ready: true } });
+    expect(onSubmit).toHaveBeenCalledWith({ count: 7, data: { ready: true } }, KEY);
   });
 
   it.each([false, true])("ignores a stale response after a parent changes (failure: %s)", async (failure) => {

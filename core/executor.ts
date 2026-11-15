@@ -35,6 +35,7 @@ function separateParams(tool: McpToolMeta, input: Record<string, unknown>) {
 export async function executeTool(
   toolName: string,
   input: Record<string, unknown>,
+  { idempotencyKey }: { idempotencyKey?: string } = {},
 ): Promise<unknown> {
   const config = getCoreConfig();
   // Await the load so a call right after configureMcpCore() doesn't race the fetch.
@@ -60,6 +61,7 @@ export async function executeTool(
     path: filledPath,
     query,
     body: Object.keys(body).length > 0 ? body : null,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
   };
   const userAuth = config.auth;
   if (userAuth) {

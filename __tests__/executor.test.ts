@@ -140,4 +140,12 @@ describe("executeTool", () => {
     await configureMcpCore({ tools: [], views: {}, flows: {}, transport: t, keepResultsLocal: true });
     expect(resultForModel({ rows: [1] })).toBeUndefined();
   });
+
+  it("passes the idempotency key through to the transport", async () => {
+    const calls = setup();
+    await executeTool("update_order", { order_id: "7" }, { idempotencyKey: "k-1" });
+    await executeTool("update_order", { order_id: "7" });
+    expect(calls[0].idempotencyKey).toBe("k-1");
+    expect(calls[1]).not.toHaveProperty("idempotencyKey");
+  });
 });

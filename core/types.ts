@@ -17,6 +17,11 @@ export type ToolRequest = {
   body: unknown;
   /** Host-owned header value, forwarded to the transport without interpretation. */
   headers?: unknown;
+  /**
+   * Same value for every retry of one submission. Send it as an `Idempotency-Key` header
+   * so the backend can drop repeats (double clicks, transport retries, a second tab).
+   */
+  idempotencyKey?: string;
 };
 
 /** The host app injects this so the core never imports an HTTP client. */
