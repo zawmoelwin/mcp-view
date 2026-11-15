@@ -77,4 +77,10 @@ describe("wizard reducer", () => {
     s = advanceWith(s, { result: { id: 7, lines: { items: [{ id: 1 }] } } });
     expect(currentStep(s).selectFrom).toEqual([{ id: 1 }]);
   });
+
+  it("rejects changes to a completed wizard", () => {
+    const state = advanceWith(createWizard({ label: "One", steps: [{ id: "save", kind: "tool", tool: "save" }] }), { result: "saved" });
+    expect(() => advanceWith(state, { result: "duplicate" })).toThrow("completed wizard");
+    expect(state.context.save.result).toBe("saved");
+  });
 });

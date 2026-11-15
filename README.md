@@ -7,8 +7,8 @@ framework loads the right view, runs the call, and renders the result.
 - **Agnostic core** (`core/`) — pure TypeScript, zero React/Vue. Config, tool execution,
   view-key resolution, and the wizard state machine.
 - **UI adapter** (`react/`) — the only framework-specific layer. Maps component names to
-  React components and renders. (Swap in a `vue/` adapter with the same surface; `core/`
-  is untouched.)
+  React components and renders. The Vue adapter resolves views and supplies a submission
+  composable for host-owned forms; both reuse `core/`.
 
 ```
 core/       types · config · executor · wizard · dispatch · display   (pure)
@@ -414,52 +414,105 @@ rejects. Retry after the new configuration finishes loading.
 
 ### Authentication
 
-Pass an optional `auth` function that returns whatever your server needs. It can obtain
-a token, read an API key from your platform's secure storage, sign a request, or return
-any custom value. Both synchronous and asynchronous functions work. No session, cookie,
-browser storage, or particular authentication scheme is required.
+Supply your own authentication function as `auth`. It receives the prepared payload and returns
+**`{ header, payload }`**. It can obtain credentials, add timestamps or other fields,
+reorder the payload, serialize it, and sign it according to your server's protocol.
+Both synchronous and asynchronous functions work. No session, cookie, browser storage,
+or particular authentication scheme is required.
 
-Before each tool call, the library awaits `auth({ method, path })` and passes its result
-**unchanged as `request.auth` to your transport**. This also applies to dropdown searches
-and pagination because they execute tools. The result is not cached or merged into the
-tool's query, body, or other request fields.
+The library fills and encodes the path and routes declared inputs into query/body
+before calling `auth(payload, { method, path, query })`. The first argument is the
+request body, or `null` when there is no body. The second argument provides context
+for schemes that also sign the method, path, or query.
 
 ```ts
 import { configureMcpCore } from "@zawmoelwin/mcp-view/core";
-import { getServerAuth, sendRequest } from "./server"; // supplied by your application
+import { userAuth, sendRequest } from "./server"; // supplied by your application
 
 await configureMcpCore({
-  auth: ({ method, path }) => getServerAuth(method, path),
+  auth: userAuth,
   transport: (request) => sendRequest(request),
 });
 ```
 
-For example, if `getServerAuth()` returns `{ accessKey: "abc", signature: "xyz" }`, your
-`sendRequest()` receives:
+Immediately before the transport call, the framework runs a per-call `authHook()`.
+It captures the prepared payload and wraps your function. The flow is equivalent to:
 
 ```ts
-{
-  method: "GET",
-  path: "/customers",
-  query: {},
-  body: null,
-  auth: { accessKey: "abc", signature: "xyz" },
-}
+const authHook = async () => {
+  const newPayload = await userAuth(payload);
+  return { header: newPayload.header, payload: newPayload.payload };
+};
+
+const authenticated = await authHook();
+await transport({
+  ...request,
+  headers: authenticated.header,
+  body: authenticated.payload,
+});
 ```
 
-Your transport decides how to apply `request.auth`: headers, cookies, a signed body,
-or arguments to your server's SDK. Its type is `unknown`; narrow it to your application's
-credential type there. The library has no built-in credential format or login flow.
+You implement `userAuth`; the framework creates and calls `authHook()` for each tool
+request. Your function also receives method, path, and query as its second argument
+when needed. You control obtaining credentials, adding fields, sorting, signing, and
+serializing. The framework only checks that the result contains `header` and `payload`
+and forwards both values unchanged.
 
-If `auth` throws or rejects, the tool call rejects without invoking the transport.
+If authentication does not change the payload, return it unchanged:
+
+```ts
+auth: async (payload) => {
+  const header = await getHeaders(payload); // your application's function
+  return { header, payload };
+},
+```
+
+When your server requires a modified or specially ordered payload, prepare and sign
+the final representation in the hook:
+
+```ts
+auth: async (payload, request) => {
+  const finalPayload = preparePayload(payload); // add fields, order keys, or serialize
+  const header = await signPayload(finalPayload, request);
+  return { header, payload: finalPayload };
+},
+```
+
+`getHeaders`, `preparePayload`, and `signPayload` above are application functions. The
+library supplies no signing algorithm. For calls without a body, preserve `null` unless
+your server explicitly requires a payload.
+
+The returned `header` becomes **`ToolRequest.headers`**, and the returned `payload`
+replaces **`ToolRequest.body`**. The transport receives those final values directly;
+there is no separate `request.auth` field. Return the header value your network client
+expects and always return the final payload. The result is generated for each tool
+call, including dropdown searches and pagination, and is not cached or filtered again.
+
+Header and payload values are typed as `unknown`: their formats belong to your
+application and network client. Payloads may be objects, serialized strings, arrays,
+binary data, or another client-supported value. The library preserves them unchanged.
+If you return a string to control exact ordering or
+formatting, the transport must send that string directly instead of serializing it
+again. For a JSON-only API, a fetch-based transport can handle its body like this:
+
+```ts
+body: body === null ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+```
+
+The transport must forward `headers` to its HTTP client too. If a signature includes
+the full URL or query encoding, use the same representation in the signer and transport;
+the core supplies the resolved path and structured query, not a final network URL.
+
+If your auth function throws, rejects, or omits its required return fields, the tool call rejects
+without invoking the transport.
 Reconfiguring while authentication is pending also rejects the old tool call.
 Configuration-file downloads continue to use ordinary `fetch`; this callback applies
 to tool calls and does not change those downloads.
 
 If the host's HTTP client already manages authentication, omit `auth` and keep using
-that client through `transport`. The request then has no `auth` property. Obtaining and
-storing credentials, refreshing tokens when applicable, and retry policy remain under
-the host application's control.
+that client through `transport`. The original body is then used without adding headers.
+Obtaining and storing credentials, refreshing tokens when applicable, and retry policy
+remain under the host application's control.
 
 ### JavaScript runtimes and mobile apps
 
@@ -473,7 +526,7 @@ a browser page origin, provide absolute URLs for `tools`, `views`, and `flows` i
 of the default `/mcp-*.json` paths. Supplying a transport does not replace configuration
 loading through `fetch`.
 
-The supplied React and Vue adapters render HTML elements. A native mobile UI needs an
+The supplied React and Vue result views render HTML elements. A native mobile UI needs an
 adapter that renders `currentStep()` and `FormSpec` using native controls and feeds
 completed steps back through `advanceWith()`. A mobile WebView can use the web adapters.
 
@@ -482,8 +535,9 @@ completed steps back through `advanceWith()`. A mobile WebView can use the web a
 Configure the core once during application startup, before opening your native screens.
 Here, `getAuthData` and `mobileRequest` are functions supplied by your mobile application.
 They can use native secure storage, a credential endpoint, or an SDK; their implementation
-depends on your server. `mobileRequest` receives the complete `ToolRequest`, including
-the unchanged `auth` result, and applies it to the actual network call.
+depends on your server. `getAuthData` returns `{ header, payload }`. `mobileRequest`
+receives the complete `ToolRequest` with the final `headers` and `body` and forwards
+those values to the actual network call.
 
 ```ts
 // mobileMcp.ts
@@ -495,7 +549,7 @@ export async function initializeMobileMcp() {
     tools: "https://api.example.com/mcp-tools.json",
     views: "https://api.example.com/mcp-views.json",
     flows: "https://api.example.com/mcp-flows.json",
-    auth: ({ method, path }) => getAuthData(method, path),
+    auth: getAuthData,
     transport: (request) => mobileRequest(request),
   });
 }
@@ -514,6 +568,7 @@ import {
   advanceWith,
   buildWizard,
   currentStep,
+  createSubmission,
   executeTool,
   type WizardState,
 } from "@zawmoelwin/mcp-view/core";
@@ -536,12 +591,32 @@ export async function submitOrderForm(state: WizardState, values: Record<string,
   const result = await executeTool(step.toolName, input);
   return advanceWith(state, { input, result });
 }
+
+// Create one controller for each screen/workflow instance.
+export function createOrderScreen(
+  renderWizard: (state: WizardState) => void,
+  renderSubmission: (status: { pending: boolean; error: string | null }) => void,
+) {
+  let state = createOrderForm();
+  renderWizard(state);
+  return createSubmission(async (values: Record<string, unknown>) => {
+    state = await submitOrderForm(state, values);
+    renderWizard(state);
+  }, renderSubmission);
+}
 ```
 
-In the native screen, keep the returned wizard state and read `currentStep(state)`.
+Create a controller with `createOrderScreen(renderWizard, renderSubmission)` when
+opening the native screen. Its submission callback includes the state update, so
+overlapping calls cannot advance the workflow twice. `controller.run(values)` starts
+submission; overlapping calls share that pending promise and use the first call's
+arguments. Handle its rejection in your screen's event handler; `renderSubmission`
+also receives the error and pending status for display and disabling controls.
+
+In `renderWizard`, read `currentStep(state)`.
 Render `step.form.fields` with native controls, prefill them from `step.inputs`, and
 use `step.action.label` for the submit button. Validate the native inputs, then call
-`submitOrderForm(state, values)` and replace the screen's state with its return value.
+`controller.run(values)`.
 When `state.status` becomes `"done"`, display `state.context.get_order.result`.
 Disable submission while the call is pending and show rejected errors in the screen.
 For multi-step flows, render `selectFrom` with a native picker and pass its choice to
@@ -628,6 +703,12 @@ const step = currentStep(buildWizard(intent));   // intent = { form: {...}, para
 Changing the contents of `spec` or `initial` resets the form, including its option lists
 and JSON editors. Recreating equivalent objects preserves edits.
 
+`ToolForm` disables its fields and submit button while `onSubmit` is pending, preventing
+overlapping submissions. Return or await the actual request promise from `onSubmit` so
+the form stays disabled until it finishes. Controls are re-enabled afterward; rejected
+or thrown errors appear in the form, preserving the entered values for a retry.
+It uses the shared core submission controller described below.
+
 For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
 `dependsOn(field)` and `missingDeps(field, values)`.
 
@@ -663,22 +744,69 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 // like any tool, and buildWizard() hijacks it into the multi-step UI.
 ```
 
+### Guard submissions in Vue and custom UIs
+
+`createSubmission(action, onChange?)` creates a guard for one form or workflow. Its
+`run(...args)` method returns the same promise for overlapping attempts, executing
+the action once with the first attempt's arguments. After settlement it allows a new
+attempt. Failures reject the promise and are exposed as `state.error`; pending status
+and errors are also sent to `onChange`. Wrap the whole operation, including advancing
+wizard state, inside the action. Keep the controller for the lifetime of that form.
+
+React's `ToolForm` uses this controller internally. Vue provides `useSubmission(action)`
+for your own form markup, with the same `run` method and reactive `state`. For example:
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { executeTool } from "@zawmoelwin/mcp-view/core";
+import { useSubmission } from "@zawmoelwin/mcp-view/vue";
+
+const orderId = ref(123);
+const result = ref<unknown>(null);
+const { state: submission, run } = useSubmission(async () => {
+  result.value = await executeTool("get_order", { order_id: orderId.value });
+});
+function submit() {
+  // Rejections are displayed through submission.error below.
+  void run().catch(() => {});
+}
+</script>
+
+<template>
+  <form @submit.prevent="submit" :aria-busy="submission.pending">
+    <fieldset :disabled="submission.pending">
+      <label>Order number <input v-model.number="orderId" type="number" step="1" required /></label>
+      <button type="submit">Find order</button>
+    </fieldset>
+    <p v-if="submission.error" role="alert">{{ submission.error }}</p>
+    <pre v-if="result !== null">{{ JSON.stringify(result, null, 2) }}</pre>
+  </form>
+</template>
+```
+
+Use a separate controller for every independent form or workflow. Direct `executeTool`
+calls remain independent; the library does not globally merge identical API requests.
+`advanceWith` rejects contributions to a completed wizard. A new workflow requires a
+new wizard state; prevent any further network calls once the current state is done.
+
 ---
 
 ## 4. Public API
 
 **`core/`** (agnostic)
-- `configureMcpCore(cfg)`, `getCoreConfig()` — optional `cfg.auth(request)` resolves request authentication
+- `configureMcpCore(cfg)`, `getCoreConfig()` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
+- `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`
-- types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, …
+- types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, `AuthResult`, `SubmissionState`, …
 
 Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`, and the
 `groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.
@@ -689,6 +817,10 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 - `<ToolForm spec initial? submitLabel? onSubmit />` — renders an LLM-built `FormSpec`
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
+
+**`vue/`** (adapter)
+- `configureMcpVue(cfg)`, `getToolDisplay(toolName, result)`, `getViewByName(name)`
+- `useSubmission(action)` → `{ state, run }` — reactive pending/error state for host-owned forms
 
 ---
 

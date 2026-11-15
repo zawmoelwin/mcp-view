@@ -53,6 +53,63 @@ async function change(input: HTMLInputElement | HTMLTextAreaElement, value: stri
 }
 
 describe("ToolForm", () => {
+  it("disables the form and prevents overlapping submissions before React rerenders", async () => {
+    let finish!: () => void;
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "note", type: "text", default: "Keep this value" },
+      { name: "data", type: "json", default: { ready: true } },
+      { name: "ids", type: "multiselect", default: [1], options: [{ value: 1, label: "One" }] },
+    ] };
+    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+    const form = container.querySelector("form")!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(form.getAttribute("aria-busy")).toBe("true");
+    for (const control of container.querySelectorAll("input, textarea, button")) {
+      expect(control.matches(":disabled")).toBe(true);
+    }
+    const nextOnSubmit = vi.fn();
+    await act(async () => root.render(<ToolForm spec={spec} onSubmit={nextOnSubmit} />));
+    await click(container.querySelector('button[type="submit"]')!);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(nextOnSubmit).not.toHaveBeenCalled();
+
+    await act(async () => finish());
+    expect(form.getAttribute("aria-busy")).toBe("false");
+    expect(container.querySelector<HTMLInputElement>("input")!.value).toBe("Keep this value");
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+    await click(container.querySelector('button[type="submit"]')!);
+    expect(nextOnSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("shows a submission failure and allows retry (async: %s)", async (asyncFailure) => {
+    const onSubmit = vi.fn()
+      .mockImplementationOnce(() => {
+        const error = new Error("Could not save");
+        if (asyncFailure) return Promise.reject(error);
+        throw error;
+      })
+      .mockImplementationOnce(() => undefined);
+    const spec: FormSpec = { tool: "save", fields: [{ name: "note", type: "text", default: "Keep this value" }] };
+    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+
+    await click(container.querySelector('button[type="submit"]')!);
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("Could not save");
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+    expect(container.querySelector<HTMLInputElement>("input")!.value).toBe("Keep this value");
+
+    await click(container.querySelector('button[type="submit"]')!);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit).toHaveBeenLastCalledWith({ note: "Keep this value" });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears indirect dependents regardless of field order and handles cycles", async () => {
     await configure(async () => []);
     const onSubmit = vi.fn();

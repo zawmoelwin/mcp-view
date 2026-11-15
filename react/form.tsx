@@ -1,6 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { dependsOn } from "../core/form";
+import { createSubmission, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
 import { OptionPicker } from "./form/option-picker";
@@ -28,7 +29,13 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
     for (const field of spec.fields) if (field.default !== undefined) defaults[field.name] = field.default;
     return { ...defaults, ...initial };
   });
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<SubmissionState>({ pending: false, error: null });
+  const submitCallback = useRef(onSubmit);
+  submitCallback.current = onSubmit;
+  const [submission] = useState(() => createSubmission(
+    (input: Values) => submitCallback.current(input),
+    setStatus,
+  ));
 
   const setField = (name: string, value: unknown) => {
     setValues((previous) => {
@@ -47,24 +54,28 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
     });
   };
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submission.state.pending) return;
     // Pickers cannot use native required validation; JSON validity is checked by the browser.
     const missing = spec.fields.filter((field) => field.required && isEmpty(values[field.name]));
     if (missing.length > 0) {
-      setError(`Required: ${missing.map((field) => field.label ?? field.name).join(", ")}`);
+      setStatus({ pending: false, error: `Required: ${missing.map((field) => field.label ?? field.name).join(", ")}` });
       return;
     }
-    setError(null);
-    void onSubmit(values);
+    try {
+      await submission.run(values);
+    } catch {
+      // The controller reports the error through setStatus for rendering below.
+    }
   };
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} aria-busy={status.pending}>
       {spec.fields.map((field) => {
         const props = { field, value: values[field.name], onChange: (value: unknown) => setField(field.name, value) };
         return (
-          <fieldset key={field.name} title={field.description}>
+          <fieldset key={field.name} title={field.description} disabled={status.pending}>
             <legend>
               {field.label ?? field.name}
               {field.required && " *"}
@@ -79,8 +90,8 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
           </fieldset>
         );
       })}
-      {error && <p role="alert">{error}</p>}
-      <button type="submit">{submitLabel ?? spec.submitLabel ?? "Submit"}</button>
+      {status.error && <p role="alert">{status.error}</p>}
+      <button type="submit" disabled={status.pending}>{submitLabel ?? spec.submitLabel ?? "Submit"}</button>
     </form>
   );
 }

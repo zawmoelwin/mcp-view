@@ -6,4 +6,5 @@
 export { configureMcpVue } from "./registry";
 export type { VueViewConfig } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
+export { useSubmission } from "./submission";
 export type { ToolViewProps, ViewComponent } from "./types";

@@ -92,6 +92,7 @@ export function currentStep(state: WizardState): StepDescriptor {
 
 /** Apply a step's contribution and move to the next step (or finish on the last). */
 export function advanceWith(state: WizardState, contribution: StepContribution): WizardState {
+  if (state.status === "done") throw new Error("Cannot advance a completed wizard");
   const step = state.flow.steps[state.stepIndex];
   const prev = state.context[step.id] ?? {};
   const context: WizardContext = { ...state.context, [step.id]: { ...prev, ...contribution } };

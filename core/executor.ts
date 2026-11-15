@@ -52,7 +52,20 @@ export async function executeTool(
     query,
     body: Object.keys(body).length > 0 ? body : null,
   };
-  if (config.auth) request.auth = await config.auth({ method, path: filledPath });
+  const userAuth = config.auth;
+  if (userAuth) {
+    const authHook = async () => {
+      const newPayload = await userAuth(request.body, { method, path: filledPath, query });
+      if (!newPayload || typeof newPayload !== "object" ||
+          !Object.hasOwn(newPayload, "header") || !Object.hasOwn(newPayload, "payload")) {
+        throw new Error("Auth must return { header, payload }");
+      }
+      return { header: newPayload.header, payload: newPayload.payload };
+    };
+    const { header, payload } = await authHook();
+    request.headers = header;
+    request.body = payload;
+  }
   if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
   return transport(request);
 }
