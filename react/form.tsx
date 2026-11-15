@@ -1,6 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { Fragment, useRef, useState, type FormEvent } from "react";
-import { dependsOn } from "../core/form";
+import { getMcpToolByName } from "../core/config";
+import { dependsOn, isReadOnlyTool } from "../core/form";
 import { createSubmission, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
@@ -13,6 +14,8 @@ export type ToolFormProps = {
   /** Prefill over field defaults. Changing the spec or prefill resets the form. */
   initial?: Values;
   submitLabel?: string;
+  /** Ask for confirmation before running a tool that isn't read-only (default true). */
+  confirmWrites?: boolean;
   onSubmit: (values: Values) => void | Promise<void>;
 };
 
@@ -23,7 +26,12 @@ export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
   return <Form key={JSON.stringify([spec, initial])} spec={spec} initial={initial} {...props} />;
 }
 
-function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
+function Form({ spec, initial, submitLabel, confirmWrites = true, onSubmit }: ToolFormProps) {
+  // Labels in the spec come from the model and can say anything ("Search" on a refund);
+  // the tool's identity and description come from mcp-tools.json.
+  const tool = getMcpToolByName(spec.tool);
+  const needsConfirm = confirmWrites && !isReadOnlyTool(tool);
+  const [confirming, setConfirming] = useState(false);
   const [values, setValues] = useState<Values>(() => {
     const defaults: Values = {};
     for (const field of spec.fields) if (field.default !== undefined) defaults[field.name] = field.default;
@@ -38,6 +46,7 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
   ));
 
   const setField = (name: string, value: unknown) => {
+    setConfirming(false); // the user confirmed the old values, not these
     setValues((previous) => {
       if (Object.is(previous[name], value)) return previous;
       const next = { ...previous, [name]: value };
@@ -63,6 +72,11 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
       setStatus({ pending: false, error: `Required: ${missing.map((field) => field.label ?? field.name).join(", ")}` });
       return;
     }
+    if (needsConfirm && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
     try {
       await submission.run(values);
     } catch {
@@ -109,8 +123,24 @@ function Form({ spec, initial, submitLabel, onSubmit }: ToolFormProps) {
           </dl>
         </fieldset>
       )}
+      <p>
+        Runs <code>{spec.tool}</code>
+        {tool?.description ? `: ${tool.description}` : ""}
+      </p>
+      {confirming && (
+        <p role="status">
+          This can change data. Check the values above, then confirm to run <code>{spec.tool}</code>.
+        </p>
+      )}
       {status.error && <p role="alert">{status.error}</p>}
-      <button type="submit" disabled={status.pending}>{submitLabel ?? spec.submitLabel ?? "Submit"}</button>
+      {confirming && (
+        <button type="button" onClick={() => setConfirming(false)}>
+          Back
+        </button>
+      )}
+      <button type="submit" disabled={status.pending}>
+        {confirming ? "Confirm" : (submitLabel ?? spec.submitLabel ?? "Submit")}
+      </button>
     </form>
   );
 }

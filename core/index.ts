@@ -21,7 +21,7 @@ export { resolveView, matchWhen, extractList, isEmptyResult } from "./display";
 export { executeTool } from "./executor";
 export { createSubmission } from "./submission";
 export type { SubmissionState } from "./submission";
-export { dependsOn, missingDeps, loadOptions } from "./form";
+export { dependsOn, missingDeps, loadOptions, isReadOnlyTool } from "./form";
 export { createRegistry } from "./registry";
 export type { RegistryConfig } from "./registry";
 export {

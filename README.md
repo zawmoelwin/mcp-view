@@ -720,6 +720,12 @@ Values in `initial` that have no matching field (for example, params the model p
 intent) are still submitted, so `ToolForm` lists them read-only under "Also sent". The
 user sees everything the call will receive.
 
+The spec's labels come from the model, so they can't be trusted to describe the action (a
+refund could be labelled "Search"). `ToolForm` always shows the real tool name and its
+description from `mcp-tools.json`. For a tool that isn't read-only, the first submit
+asks for confirmation and the second runs it; editing a value withdraws the
+confirmation. Pass `confirmWrites={false}` to skip this.
+
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
 import { ToolForm } from "@/lib/mcp-framework/react";
@@ -864,7 +870,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
-- `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)` (forms)
+- `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
@@ -877,7 +883,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 **`react/`** (adapter)
 - `configureMcpReact(cfg)`
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
-- `<ToolForm spec initial? submitLabel? onSubmit />` — renders an LLM-built `FormSpec`
+- `<ToolForm spec initial? submitLabel? confirmWrites? onSubmit />` — renders an LLM-built `FormSpec`
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 

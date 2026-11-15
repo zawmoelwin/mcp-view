@@ -61,7 +61,7 @@ describe("ToolForm", () => {
       { name: "data", type: "json", default: { ready: true } },
       { name: "ids", type: "multiselect", default: [1], options: [{ value: 1, label: "One" }] },
     ] };
-    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
     const form = container.querySelector("form")!;
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -74,7 +74,7 @@ describe("ToolForm", () => {
       expect(control.matches(":disabled")).toBe(true);
     }
     const nextOnSubmit = vi.fn();
-    await act(async () => root.render(<ToolForm spec={spec} onSubmit={nextOnSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={nextOnSubmit} />));
     await click(container.querySelector('button[type="submit"]')!);
     await submit();
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -91,12 +91,42 @@ describe("ToolForm", () => {
   it("shows prefilled values that have no field, since they are submitted too", async () => {
     const onSubmit = vi.fn();
     const spec: FormSpec = { tool: "save", fields: [{ name: "note", type: "text" }] };
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ order_id: 7, amount: 99999 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ order_id: 7, amount: 99999 }} onSubmit={onSubmit} />));
 
     const shown = [...container.querySelectorAll("dt")].map((dt) => `${dt.textContent}=${dt.nextElementSibling!.textContent}`);
     expect(shown).toEqual(["order_id=7", "amount=99999"]);
     await submit();
     expect(onSubmit).toHaveBeenCalledWith({ order_id: 7, amount: 99999 });
+  });
+
+  it("shows the real tool and confirms before running one that can write", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [
+      { name: "refund_order", description: "Refund an order", inputSchema: { type: "object", properties: {} },
+        _meta: { method: "POST", path: "/refund" } },
+      { name: "find_order", description: "Find orders", inputSchema: { type: "object", properties: {} },
+        _meta: { method: "GET", path: "/orders" } },
+    ] })));
+    await configureMcpCore({ transport: async () => null });
+    const onSubmit = vi.fn();
+    const button = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const disguised: FormSpec = { tool: "refund_order", label: "Search orders", submitLabel: "Search",
+      fields: [{ name: "note", type: "text" }] };
+    await act(async () => root.render(<ToolForm spec={disguised} onSubmit={onSubmit} />));
+
+    expect(container.textContent).toContain("Runs refund_order: Refund an order");
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(button().textContent).toBe("Confirm");
+    await change(container.querySelector("input")!, "edited"); // editing withdraws the confirmation
+    expect(button().textContent).toBe("Search");
+    await submit();
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    const readOnly = vi.fn();
+    await act(async () => root.render(<ToolForm spec={{ tool: "find_order", fields: [] }} onSubmit={readOnly} />));
+    await submit();
+    expect(readOnly).toHaveBeenCalledTimes(1);
   });
 
   it.each([false, true])("shows a submission failure and allows retry (async: %s)", async (asyncFailure) => {
@@ -108,7 +138,7 @@ describe("ToolForm", () => {
       })
       .mockImplementationOnce(() => undefined);
     const spec: FormSpec = { tool: "save", fields: [{ name: "note", type: "text", default: "Keep this value" }] };
-    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
 
     await click(container.querySelector('button[type="submit"]')!);
     expect(container.querySelector('[role="alert"]')!.textContent).toBe("Could not save");
@@ -129,7 +159,7 @@ describe("ToolForm", () => {
       { name: "country", type: "select", options: [{ value: "B", label: "B" }] },
       { name: "city", type: "select", source: { tool: "list", value: "id", label: "id", params: { parent: "$.country", street: "$.street" } } },
     ] };
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ country: "A", city: "A-city", street: "A-street" }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ country: "A", city: "A-city", street: "A-street" }} onSubmit={onSubmit} />));
 
     await click(container.querySelector('input[type="radio"]')!);
     await submit();
@@ -143,15 +173,15 @@ describe("ToolForm", () => {
       { name: "id", type: "integer" },
       { name: "data", type: "json", default: { version: 1 } },
     ] };
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 2 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 2 }} onSubmit={onSubmit} />));
     await submit();
     expect(onSubmit).toHaveBeenLastCalledWith({ id: 2, data: { version: 1 } });
 
     const nextSpec: FormSpec = { ...spec, tool: "other", fields: [
       spec.fields[0], { name: "data", type: "json", default: { version: 2 } },
     ] };
-    await act(async () => root.render(<ToolForm spec={nextSpec} initial={{ id: 3 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={nextSpec} initial={{ id: 3 }} onSubmit={onSubmit} />));
     expect(container.querySelector("textarea")!.value).toBe(JSON.stringify({ version: 2 }, null, 2));
     await submit();
     expect(onSubmit).toHaveBeenLastCalledWith({ id: 3, data: { version: 2 } });
@@ -160,9 +190,9 @@ describe("ToolForm", () => {
   it("keeps edits when equivalent form and prefill objects are recreated", async () => {
     const onSubmit = vi.fn();
     const spec: FormSpec = { tool: "save", fields: [{ name: "id", type: "select", options: [{ value: 2, label: "Two" }] }] };
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ id: 1 }} onSubmit={onSubmit} />));
     await click(container.querySelector('input[type="radio"]')!);
-    await act(async () => root.render(<ToolForm spec={JSON.parse(JSON.stringify(spec))} initial={{ id: 1 }} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={JSON.parse(JSON.stringify(spec))} initial={{ id: 1 }} onSubmit={onSubmit} />));
     await submit();
     expect(onSubmit).toHaveBeenCalledWith({ id: 2 });
   });
@@ -173,7 +203,7 @@ describe("ToolForm", () => {
       { name: "count", type: "integer", required: true },
       { name: "data", type: "json" },
     ] };
-    await act(async () => root.render(<ToolForm spec={spec} onSubmit={onSubmit} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
     await submit();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')!.textContent).toBe("Required: count");
@@ -201,7 +231,7 @@ describe("ToolForm", () => {
         tool: "list", value: "id", label: "name", params: { parent: "$.parent" }, paging: { param: "page", size: 1 },
       } },
     ] };
-    await act(async () => root.render(<ToolForm spec={spec} initial={{ parent: "A" }} onSubmit={vi.fn()} />));
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} initial={{ parent: "A" }} onSubmit={vi.fn()} />));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(transport).toHaveBeenCalledTimes(1);
 

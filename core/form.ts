@@ -8,7 +8,12 @@ import { extractList } from "./display";
 import { loadMcpTools } from "./config";
 import { executeTool } from "./executor";
 import { resolveRef } from "./wizard";
-import type { FormFieldSpec, FormOption, OptionSource } from "./types";
+import type { FormFieldSpec, FormOption, McpToolMeta, OptionSource } from "./types";
+
+/** True for GET tools or tools annotated readOnlyHint; unknown tools count as writes. */
+export function isReadOnlyTool(tool: McpToolMeta | undefined): boolean {
+  return tool?._meta?.method?.toUpperCase() === "GET" || tool?.annotations?.readOnlyHint === true;
+}
 
 /** Fields a source's `params` reference ("$.order_id" → "order_id"). */
 export function dependsOn(field: FormFieldSpec): string[] {
@@ -45,7 +50,7 @@ export async function loadOptions(
   // Options load as soon as a form renders, with no click. The FormSpec comes from the
   // LLM, so a prompt-injected spec must not be able to trigger a write this way.
   const tool = (await loadMcpTools()).find((t) => t.name === source.tool);
-  if (tool && tool._meta?.method?.toUpperCase() !== "GET" && tool.annotations?.readOnlyHint !== true) {
+  if (tool && !isReadOnlyTool(tool)) {
     throw new Error(`${source.tool} is not read-only; option sources must be GET or readOnlyHint tools`);
   }
 
