@@ -2,14 +2,14 @@
  * React view resolution: (toolName, result) --(core resolveView)--> name --(registry)--> component.
  * Falls back to a built-in raw-JSON renderer so a missing view never crashes.
  */
-import { getViewKey, resolveView } from "../core";
+import { getViewKey, resolveView, safeStringify } from "../core";
 import { resolveComponent } from "./registry";
 import type { ViewComponent } from "./types";
 
 function RawJsonView({ result }: { result: unknown }) {
   return (
     <pre className="text-xs overflow-auto whitespace-pre-wrap bg-muted rounded-md p-3 max-h-96">
-      {JSON.stringify(result, null, 2)}
+      {safeStringify(result)}
     </pre>
   );
 }

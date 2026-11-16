@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { __primeViewsForTest } from "../core/config";
-import { matchWhen, resolveView } from "../core/display";
+import { matchWhen, resolveView, safeStringify } from "../core/display";
 import type { ViewEntry } from "../core/types";
 
 describe("matchWhen (shape DSL)", () => {
@@ -73,5 +73,22 @@ describe("resolveView", () => {
   it("falls back to the _default entry for unregistered tools", () => {
     expect(resolveView("some_unmapped_tool", [{ a: 1 }]).display).toBe("card-grid");
     expect(resolveView("some_unmapped_tool", "x").display).toBe("raw");
+  });
+});
+
+describe("safeStringify", () => {
+  it("prints BigInt and circular data instead of throwing", () => {
+    const order: Record<string, unknown> = { id: 1n, lines: [] };
+    order.self = order;
+    expect(JSON.parse(safeStringify(order))).toEqual({ id: "1", lines: [], self: "[Circular]" });
+  });
+
+  it("prints a value shared by two branches in full, since it is not a cycle", () => {
+    const address = { city: "Yangon" };
+    expect(JSON.parse(safeStringify({ billing: address, shipping: address }))).toEqual({
+      billing: { city: "Yangon" },
+      shipping: { city: "Yangon" },
+    });
+    expect(safeStringify(undefined)).toBe("undefined");
   });
 });

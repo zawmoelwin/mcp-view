@@ -18,7 +18,7 @@ export {
   __primeFlowsForTest,
   __primeViewsForTest,
 } from "./config";
-export { resolveView, matchWhen, extractList, isEmptyResult } from "./display";
+export { resolveView, matchWhen, extractList, isEmptyResult, safeStringify } from "./display";
 export { executeTool } from "./executor";
 export { createSubmission, newIdempotencyKey, SubmissionPendingError } from "./submission";
 export type { SubmissionState } from "./submission";

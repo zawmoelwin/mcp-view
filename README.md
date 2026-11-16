@@ -924,7 +924,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `configureMcpCore(cfg)` → `Promise<{ failed: string[] }>`, `getCoreConfig()`, `resultForModel(result)` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
-- `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
+- `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult` · `safeStringify(value)`
 - `executeTool(toolName, input)`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
