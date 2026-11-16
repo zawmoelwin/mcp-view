@@ -425,9 +425,10 @@ import { apiRequest } from "@/api/http";
 import { configureMcpCore, type ToolRequest } from "@/lib/mcp-framework/core";
 import { configureMcpReact } from "@/lib/mcp-framework/react";
 
-// Returns a promise that resolves once the JSON files are loaded. executeTool() waits
-// on its own; await this before rendering if views/flows must be there on first paint.
-configureMcpCore({
+// Returns a promise that resolves once the JSON files are loaded, with the URLs that
+// failed. executeTool() waits on its own; await this before rendering if views/flows
+// must be there on first paint.
+const setup = configureMcpCore({
   tools:  "/mcp-tools.json",
   views:  "/mcp-views.json",
   flows:  "/mcp-flows.json",
@@ -448,6 +449,16 @@ configureMcpReact({
   viewModules: import.meta.glob("../components/mcp-views/*.tsx", { eager: true }),
   // components: { CustomFooView },   // explicit overrides win over the glob
 });
+```
+
+`configureMcpCore` resolves with `{ failed }`, the config URLs that couldn't be loaded.
+It never rejects, so calling it without `await` is safe. A failed file serves empty data
+(no tools, views or flows) and is retried on the next load, so show the user an error
+instead of an empty app:
+
+```ts
+const { failed } = await setup;
+if (failed.length > 0) showBanner(`Couldn't load ${failed.join(", ")}; retrying on next use.`);
 ```
 
 If the core is reconfigured while a tool call is loading its definition, that call
@@ -910,7 +921,7 @@ new wizard state; prevent any further network calls once the current state is do
 ## 4. Public API
 
 **`core/`** (agnostic)
-- `configureMcpCore(cfg)`, `getCoreConfig()`, `resultForModel(result)` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
+- `configureMcpCore(cfg)` → `Promise<{ failed: string[] }>`, `getCoreConfig()`, `resultForModel(result)` — optional `cfg.auth(payload, request)` returns `{ header, payload }`
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`

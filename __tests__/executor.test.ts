@@ -80,7 +80,8 @@ describe("executeTool", () => {
       up ? new Response(JSON.stringify({ tools: [tool] })) : new Response("", { status: 503 }),
     );
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    await configureMcpCore({ transport: async () => "ok" });
+    const status = await configureMcpCore({ transport: async () => "ok" });
+    expect(status.failed).toEqual(["/mcp-tools.json", "/mcp-views.json", "/mcp-flows.json"]);
     expect(await loadMcpTools()).toEqual([]);
     up = true;
     expect(await loadMcpTools()).toEqual([tool]);
@@ -127,7 +128,8 @@ describe("executeTool", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const calls: ToolRequest[] = [];
-    await configureMcpCore({ tools: [tool], views: {}, flows: {}, transport: async (req) => (calls.push(req), "ok") });
+    const status = await configureMcpCore({ tools: [tool], views: {}, flows: {}, transport: async (req) => (calls.push(req), "ok") });
+    expect(status).toEqual({ failed: [] });
     await executeTool("update_order", { order_id: "7" });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(calls[0].path).toBe("/api/v1/orders/7");

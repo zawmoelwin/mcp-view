@@ -6,20 +6,26 @@
  */
 import type { CoreConfig, FlowDef, McpToolMeta, Transport, ViewEntry } from "./types";
 
-/** A loaded JSON file: the settled value, plus the in-flight load concurrent callers share. */
-type Slot<T> = { value: T | null; pending: Promise<T> | null };
+/** A loaded JSON file: the settled value, the in-flight load concurrent callers share,
+ *  and whether the last load failed (served the fallback). */
+type Slot<T> = { value: T | null; pending: Promise<T> | null; failed: boolean };
 
 let _config: CoreConfig | null = null;
-const _tools: Slot<McpToolMeta[]> = { value: null, pending: null };
-const _views: Slot<Record<string, ViewEntry>> = { value: null, pending: null };
-const _flows: Slot<Record<string, FlowDef>> = { value: null, pending: null };
+const _tools: Slot<McpToolMeta[]> = { value: null, pending: null, failed: false };
+const _views: Slot<Record<string, ViewEntry>> = { value: null, pending: null, failed: false };
+const _flows: Slot<Record<string, FlowDef>> = { value: null, pending: null, failed: false };
 // Bumped on (re)configure/prime so a stale in-flight load can't overwrite newer data.
 let _gen = 0;
 
 type CoreInput = Partial<Omit<CoreConfig, "transport">> & { transport: Transport };
 
-/** Resolves once the JSON files are loaded; await it before using the sync getters. */
-export function configureMcpCore(cfg: CoreInput): Promise<void> {
+/**
+ * Resolves once the JSON files are loaded; await it before using the sync getters.
+ * `failed` lists the URLs that couldn't be loaded (their getters serve empty data and
+ * retry on the next load). It resolves rather than rejects so un-awaited calls can't
+ * cause an unhandled rejection.
+ */
+export function configureMcpCore(cfg: CoreInput): Promise<{ failed: string[] }> {
   _config = {
     tools: cfg.tools ?? "/mcp-tools.json",
     views: cfg.views ?? "/mcp-views.json",
@@ -32,10 +38,17 @@ export function configureMcpCore(cfg: CoreInput): Promise<void> {
     auth: cfg.auth,
     transport: cfg.transport,
   };
-  for (const slot of [_tools, _views, _flows]) slot.value = slot.pending = null;
+  for (const slot of [_tools, _views, _flows]) {
+    slot.value = slot.pending = null;
+    slot.failed = false;
+  }
   _gen++;
+  const config = _config;
   // Preload so synchronous getMcpToolByName()/getViewEntry() have data when rendering.
-  return Promise.all([loadMcpTools(), loadMcpViews(), loadMcpFlows()]).then(() => {});
+  return Promise.all([loadMcpTools(), loadMcpViews(), loadMcpFlows()]).then(() => {
+    const sources = [[_tools, config.tools], [_views, config.views], [_flows, config.flows]] as const;
+    return { failed: sources.flatMap(([slot, url]) => (slot.failed && typeof url === "string" ? [url] : [])) };
+  });
 }
 
 /**
@@ -68,10 +81,14 @@ function load<T>(slot: Slot<T>, url: string | T, key: string, fallback: T): Prom
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const value = (data[key] ?? fallback) as T;
-      if (gen === _gen) slot.value = value;
+      if (gen === _gen) {
+        slot.value = value;
+        slot.failed = false;
+      }
       return value;
     } catch (err) {
       console.warn(`[mcp-framework] failed to load ${url}`, err);
+      if (gen === _gen) slot.failed = true;
       return fallback;
     } finally {
       if (gen === _gen) slot.pending = null;
