@@ -30,7 +30,13 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
       const result = await loadOptions(source, values, { search, page: nextPage });
       if (id !== request.current) return;
       for (const option of result.options) labels.current.set(option.value, option.label);
-      setLoaded((previous) => nextPage === 1 ? result.options : [...previous, ...result.options]);
+      setLoaded((previous) => {
+        if (nextPage === 1) return result.options;
+        // Rows can shift between page requests (offset paging over changing data), so a
+        // later page may repeat an option already listed; keep the first occurrence.
+        const seen = new Set(previous.map((option) => option.value));
+        return [...previous, ...result.options.filter((option) => !seen.has(option.value))];
+      });
       setHasMore(result.hasMore);
       setPage(nextPage);
       setError(null);

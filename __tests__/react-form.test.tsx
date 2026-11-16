@@ -258,6 +258,20 @@ describe("ToolForm", () => {
     expect(onSubmit).toHaveBeenCalledWith({ count: 7, data: { ready: true } }, KEY);
   });
 
+  it("does not list an option twice when rows shift between pages", async () => {
+    // A row inserted on the server pushes "b" from page 1 onto page 2.
+    const pages: Record<number, unknown[]> = { 1: [{ id: "a" }, { id: "b" }], 2: [{ id: "b" }, { id: "c" }] };
+    await configure(async (request) => pages[Number(request.query.page)]);
+    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "multiselect",
+      source: { tool: "list", value: "id", label: "id", paging: { param: "page", size: 2 } } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const loadMore = [...container.querySelectorAll("button")].find((button) => button.textContent === "Load more")!;
+    await click(loadMore);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect([...container.querySelectorAll("details li")].map((li) => li.textContent)).toEqual(["a", "b", "c"]);
+  });
+
   it.each([false, true])("ignores a stale response after a parent changes (failure: %s)", async (failure) => {
     let finish!: (rows: unknown) => void;
     let reject!: (reason: Error) => void;
