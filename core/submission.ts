@@ -1,6 +1,17 @@
 /** Per-form/workflow execution guard, shared by web and native adapters. */
 export type SubmissionState = { pending: boolean; error: string | null };
 
+/**
+ * Thrown by run() while an earlier run is still pending. Nothing was sent for this
+ * call; keep the UI disabled from `state.pending` and let the user resubmit after.
+ */
+export class SubmissionPendingError extends Error {
+  constructor() {
+    super("A submission is already in progress");
+    this.name = "SubmissionPendingError";
+  }
+}
+
 export function createSubmission<Args extends unknown[], Result>(
   action: (...args: Args) => Result | Promise<Result>,
   onChange?: (state: SubmissionState) => void,
@@ -16,7 +27,10 @@ export function createSubmission<Args extends unknown[], Result>(
   return {
     get state(): Readonly<SubmissionState> { return state; },
     run(...args: Args): Promise<Result> {
-      if (inFlight) return inFlight;
+      // Reject rather than hand back the running call's result: a second caller with
+      // different values must not be told they were saved. state.error is left alone,
+      // since the running submission's outcome is what the screen should show.
+      if (inFlight) return Promise.reject(new SubmissionPendingError());
       // Defer the callback so the guard is installed before even synchronous work starts.
       inFlight = Promise.resolve()
         .then(() => action(...args))

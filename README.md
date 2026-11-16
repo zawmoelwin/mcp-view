@@ -656,8 +656,9 @@ export function createOrderScreen(
 Create a controller with `createOrderScreen(renderWizard, renderSubmission)` when
 opening the native screen. Its submission callback includes the state update, so
 overlapping calls cannot advance the workflow twice. `controller.run(values)` starts
-submission; overlapping calls share that pending promise and use the first call's
-arguments. Handle its rejection in your screen's event handler; `renderSubmission`
+submission; a call made while one is pending rejects with `SubmissionPendingError` and
+sends nothing. Disable your controls while `pending` is true so users can't trigger it,
+and handle rejections in your screen's event handler; `renderSubmission`
 also receives the error and pending status for display and disabling controls.
 
 In `renderWizard`, read `currentStep(state)`.
@@ -858,9 +859,12 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 ### Guard submissions in Vue and custom UIs
 
 `createSubmission(action, onChange?)` creates a guard for one form or workflow. Its
-`run(...args)` method returns the same promise for overlapping attempts, executing
-the action once with the first attempt's arguments. After settlement it allows a new
-attempt. Failures reject the promise and are exposed as `state.error`; pending status
+`run(...args)` method executes the action once at a time. A call made while one is
+still pending rejects with `SubmissionPendingError` and sends nothing, so a second
+caller with different values is never told they were saved; `state.error` is left
+alone for it. After settlement it allows a new attempt. The guard is the backstop: the
+UI should also prevent the second attempt by disabling controls from `state.pending`, as
+`ToolForm` does. Failures reject the promise and are exposed as `state.error`; pending status
 and errors are also sent to `onChange`. Wrap the whole operation, including advancing
 wizard state, inside the action. Keep the controller for the lifetime of that form.
 
@@ -912,6 +916,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult`
 - `executeTool(toolName, input)`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
+- `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
 - `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
