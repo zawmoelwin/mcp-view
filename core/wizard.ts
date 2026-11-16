@@ -100,10 +100,18 @@ export function currentStep(state: WizardState): StepDescriptor {
   };
 }
 
-/** Apply a step's contribution and move to the next step (or finish on the last). */
-export function advanceWith(state: WizardState, contribution: StepContribution): WizardState {
+/**
+ * Apply a step's contribution and move to the next step (or finish on the last).
+ * Pass the `stepId` the contribution belongs to and apply it to the latest state (e.g. a
+ * React functional update): if that step already advanced (a second completion of the
+ * same step, a stale async result), this throws instead of skipping or overwriting a step.
+ */
+export function advanceWith(state: WizardState, contribution: StepContribution, stepId?: string): WizardState {
   if (state.status === "done") throw new Error("Cannot advance a completed wizard");
   const step = state.flow.steps[state.stepIndex];
+  if (stepId !== undefined && stepId !== step.id) {
+    throw new Error(`Step "${stepId}" is not the current step ("${step.id}"); it may have completed already`);
+  }
   const prev = state.context[step.id] ?? {};
   const context: WizardContext = { ...state.context, [step.id]: { ...prev, ...contribution } };
   const isLast = state.stepIndex >= state.flow.steps.length - 1;

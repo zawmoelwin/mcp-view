@@ -636,7 +636,7 @@ export async function submitOrderForm(state: WizardState, values: Record<string,
   if (state.status !== "active" || !step.toolName) throw new Error("No active tool step");
   const input = { ...step.inputs, ...values };
   const result = await executeTool(step.toolName, input);
-  return advanceWith(state, { input, result });
+  return advanceWith(state, { input, result }, step.stepId);
 }
 
 // Create one controller for each screen/workflow instance.
@@ -667,7 +667,7 @@ use `step.action.label` for the submit button. Validate the native inputs, then 
 When `state.status` becomes `"done"`, display `state.context.get_order.result`.
 Disable submission while the call is pending and show rejected errors in the screen.
 For multi-step flows, render `selectFrom` with a native picker and pass its choice to
-`advanceWith(state, { selection: chosen })`.
+`advanceWith(state, { selection: chosen }, step.stepId)`.
 
 ---
 
@@ -801,12 +801,16 @@ const step = currentStep(state);             // { kind, toolName, viewKey, input
 // render: form (tool/form) or dropdown (select); button label = step.action.label
 
 // on submit:
+// Pass step.stepId and apply to the latest state: if this step already advanced
+// (a double click, a late async result), advanceWith throws instead of skipping a step.
 if (step.kind === "select") {
-  state = advanceWith(state, { selection: picked });
+  state = advanceWith(state, { selection: picked }, step.stepId);
 } else {
   const result = await executeTool(step.toolName!, { ...step.inputs, ...formValues });
-  state = advanceWith(state, { input: { ...step.inputs, ...formValues }, result });
+  state = advanceWith(state, { input: { ...step.inputs, ...formValues }, result }, step.stepId);
 }
+// In React, use a functional update so a late result sees the newest state:
+//   setState((latest) => advanceWith(latest, { input, result }, step.stepId));
 // state.status === "done" when the last step completes
 ```
 
@@ -910,7 +914,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
 - `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
-- `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution)`,
+- `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`

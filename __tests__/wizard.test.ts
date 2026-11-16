@@ -100,4 +100,12 @@ describe("wizard reducer", () => {
     s = advanceWith(s, { selection: null });
     expect(currentStep(s)).toMatchObject({ autoRun: false, readOnly: false }); // autoRun ignored on a write
   });
+
+  it("rejects a contribution for a step that already advanced", () => {
+    const s0 = createWizard(carrierFlow);
+    const s1 = advanceWith(s0, { result: { id: 7, lines: [] } }, "order");
+    // A second completion of "order" (double click, late async result) applied to the latest state:
+    expect(() => advanceWith(s1, { result: { id: 8 } }, "order")).toThrow('Step "order" is not the current step ("line")');
+    expect(advanceWith(s1, { selection: null }, "line").stepIndex).toBe(2);
+  });
 });
