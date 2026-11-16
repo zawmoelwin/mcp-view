@@ -60,7 +60,8 @@ export function matchWhen(result: unknown, when: string): boolean {
   if (when.startsWith("has:")) {
     if (result == null || typeof result !== "object" || Array.isArray(result)) return false;
     const keys = when.slice(4).split(",").map((s) => s.trim()).filter(Boolean);
-    return keys.every((k) => k in (result as Record<string, unknown>));
+    // Own keys only: `in` would also find inherited ones, so "has:constructor" matched everything.
+    return keys.every((k) => Object.hasOwn(result, k));
   }
   switch (when) {
     case "empty":

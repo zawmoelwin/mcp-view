@@ -92,3 +92,11 @@ describe("safeStringify", () => {
     expect(safeStringify(undefined)).toBe("undefined");
   });
 });
+
+describe("has: rules", () => {
+  it("match the result's own keys, not inherited ones", () => {
+    expect(matchWhen({ id: 1, status: "open" }, "has:id,status")).toBe(true);
+    expect(matchWhen({ id: 1 }, "has:constructor")).toBe(false);
+    expect(matchWhen({ id: 1 }, "has:toString")).toBe(false);
+  });
+});
