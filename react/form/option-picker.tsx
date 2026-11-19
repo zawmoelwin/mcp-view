@@ -122,7 +122,17 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
                 Load more
               </button>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <>
+                <p role="alert">{error}</p>
+                {/* e.g. after a 401 and a token refresh: the page that failed, without editing the search */}
+                {!loading && (
+                  <button type="button" onClick={() => void fetchPage(loaded.length === 0 ? 1 : page + 1)}>
+                    Retry
+                  </button>
+                )}
+              </>
+            )}
           </div>
         )}
       </details>

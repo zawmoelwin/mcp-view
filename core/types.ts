@@ -33,10 +33,13 @@ export type AuthResult = {
   payload: unknown;
 };
 
-/** Called after parameter routing; the returned headers and body are sent to transport unchanged. */
+/**
+ * Called after parameter routing; the returned headers and body are sent to transport unchanged.
+ * `tool` tells HTTP tools from plain MCP ones (empty `path`); sign `idempotencyKey` if your API does.
+ */
 export type AuthProvider = (
   payload: ToolRequest["body"],
-  request: Readonly<Pick<ToolRequest, "method" | "path" | "query">>,
+  request: Readonly<Pick<ToolRequest, "tool" | "method" | "path" | "query" | "idempotencyKey">>,
 ) => AuthResult | Promise<AuthResult>;
 
 /**

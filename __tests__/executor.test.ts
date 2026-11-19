@@ -21,7 +21,7 @@ const tool: McpToolMeta = {
 function setup(stripPathPrefix?: string) {
   const calls: ToolRequest[] = [];
   vi.stubGlobal("fetch", async (url: string) =>
-    new Response(JSON.stringify(url.includes("tools") ? { tools: [tool] } : {})),
+    new Response(JSON.stringify({ tools: [tool], views: {}, flows: {} })),
   );
   // Not awaited on purpose: executeTool must not race the tool-list fetch.
   void configureMcpCore({ stripPathPrefix, transport: async (req) => (calls.push(req), "ok") });
@@ -87,13 +87,25 @@ describe("executeTool", () => {
     expect(await loadMcpTools()).toEqual([tool]);
   });
 
+  it("treats a 200 without the config key as a failed load, not an empty config", async () => {
+    let authorized = false;
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(
+      authorized ? { tools: [tool], views: {}, flows: {} } : { error: "unauthorized" },
+    )));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const status = await configureMcpCore({ transport: async () => "ok" });
+    expect(status.failed).toEqual(["/mcp-tools.json", "/mcp-views.json", "/mcp-flows.json"]);
+    authorized = true;
+    expect(await executeTool("update_order", { order_id: "7" })).toBe("ok"); // retried, not cached as []
+  });
+
   it.each([false, true])("rejects execution after reconfigure (cached tools: %s)", async (cached) => {
     let finishTools!: (response: Response) => void;
     const oldTransport = vi.fn(async () => "old");
     const newTransport = vi.fn(async () => "new");
     vi.stubGlobal("fetch", (url: string) => url.includes("tools")
       ? new Promise<Response>((resolve) => { finishTools = resolve; })
-      : Promise.resolve(new Response("{}")));
+      : Promise.resolve(new Response(JSON.stringify({ tools: [], views: {}, flows: {} }))));
     const configured = configureMcpCore({ transport: oldTransport });
     if (cached) {
       finishTools(new Response(JSON.stringify({ tools: [tool] })));
@@ -102,7 +114,7 @@ describe("executeTool", () => {
 
     const execution = executeTool("update_order", { order_id: "7" });
     const rejected = expect(execution).rejects.toThrow("configuration changed");
-    vi.stubGlobal("fetch", async () => new Response("{}"));
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [], views: {}, flows: {} })));
     await configureMcpCore({ transport: newTransport });
     if (!cached) finishTools(new Response(JSON.stringify({ tools: [tool] })));
     await Promise.all([configured, rejected]);
@@ -118,7 +130,7 @@ describe("executeTool", () => {
       inputSchema: { type: "object", properties: { text: { type: "string" } } },
     };
     const calls: ToolRequest[] = [];
-    vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(url.includes("tools") ? { tools: [plain] } : {})));
+    vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify({ tools: [plain], views: {}, flows: {} })));
     await configureMcpCore({ transport: async (req) => (calls.push(req), "ok") });
     await executeTool("summarize", { text: "hi", stray: 1 });
     expect(calls[0]).toMatchObject({ tool: "summarize", input: { text: "hi" }, method: "", path: "" });

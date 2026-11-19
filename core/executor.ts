@@ -66,7 +66,13 @@ export async function executeTool(
   const userAuth = config.auth;
   if (userAuth) {
     const authHook = async () => {
-      const newPayload = await userAuth(request.body, { method, path: filledPath, query });
+      const newPayload = await userAuth(request.body, {
+        tool: tool.name,
+        method,
+        path: filledPath,
+        query,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      });
       if (!newPayload || typeof newPayload !== "object" ||
           !Object.hasOwn(newPayload, "header") || !Object.hasOwn(newPayload, "payload")) {
         throw new Error("Auth must return { header, payload }");

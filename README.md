@@ -436,12 +436,20 @@ const setup = configureMcpCore({
   // Optional: strip this leading prefix from tool paths (our apiRequest already adds it).
   stripPathPrefix: "/api/v1",
   // The core has no HTTP client — the app injects one:
-  transport: ({ method, path, query, body, idempotencyKey }: ToolRequest) => {
+  transport: ({ method, path, query, body, headers, idempotencyKey }: ToolRequest) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v != null) sp.set(k, String(v));
     const url = `${path}${sp.toString() ? `?${sp}` : ""}`;
-    const headers = idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
-    return apiRequest(url, { method, headers, ...(body ? { body } : {}) });
+    return apiRequest(url, {
+      method,
+      // `headers` is what your `auth` function returned (see Authentication); drop it
+      // and every call goes out without credentials.
+      headers: {
+        ...(headers as Record<string, string> | undefined),
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      },
+      ...(body ? { body } : {}),
+    });
   },
 });
 
@@ -474,9 +482,11 @@ Both synchronous and asynchronous functions work. No session, cookie, browser st
 or particular authentication scheme is required.
 
 The library fills and encodes the path and routes declared inputs into query/body
-before calling `auth(payload, { method, path, query })`. The first argument is the
-request body, or `null` when there is no body. The second argument provides context
-for schemes that also sign the method, path, or query.
+before calling `auth(payload, { tool, method, path, query, idempotencyKey })`. The first
+argument is the request body, or `null` when there is no body. The second argument provides
+context for schemes that also sign the method, path, query or `Idempotency-Key` (present
+only when the call has one). `tool` is the tool's name; a plain MCP tool has an empty
+`method` and `path`, so a signer for your HTTP API can skip it with `if (!request.path)`.
 
 ```ts
 import { configureMcpCore } from "@zawmoelwin/mcp-view/core";
@@ -560,7 +570,10 @@ If your auth function throws, rejects, or omits its required return fields, the 
 without invoking the transport.
 Reconfiguring while authentication is pending also rejects the old tool call.
 Configuration-file downloads continue to use ordinary `fetch`; this callback applies
-to tool calls and does not change those downloads.
+to tool calls and does not change those downloads. A download that returns 200 without
+its key (`tools`, `views` or `flows`), such as a gateway's `{"error":"unauthorized"}`, counts
+as failed and is retried on the next load. If the files need credentials, import them and
+pass them inline instead of as URLs.
 
 If the host's HTTP client already manages authentication, omit `auth` and keep using
 that client through `transport`. The original body is then used without adding headers.

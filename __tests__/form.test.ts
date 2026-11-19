@@ -21,7 +21,7 @@ async function setup(respond: (req: ToolRequest) => unknown) {
     { ...tool("delete_order", ["order_id"]), _meta: { method: "DELETE", path: "/delete_order" } },
     { ...tool("search_customers", ["q"]), _meta: { method: "POST", path: "/search" }, annotations: { readOnlyHint: true } },
   ];
-  vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(url.includes("tools") ? { tools } : {})));
+  vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify({ tools, views: {}, flows: {} })));
   await configureMcpCore({ transport: async (req) => (calls.push(req), respond(req)) });
   vi.unstubAllGlobals();
   return calls;

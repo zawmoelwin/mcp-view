@@ -80,7 +80,12 @@ function load<T>(slot: Slot<T>, url: string | T, key: string, fallback: T): Prom
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const value = (data[key] ?? fallback) as T;
+      // A 200 without the key (e.g. a gateway's {"error":"unauthorized"}) is a failed load,
+      // not an empty config: caching it would answer "Unknown tool" until reconfigured.
+      if (data == null || typeof data !== "object" || !Object.hasOwn(data, key)) {
+        throw new Error(`no "${key}" in response`);
+      }
+      const value = data[key] as T;
       if (gen === _gen) {
         slot.value = value;
         slot.failed = false;

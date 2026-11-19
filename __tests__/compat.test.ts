@@ -6,7 +6,7 @@ import { configureMcpReact, getToolView } from "../react";
 
 describe("deprecated APIs still behave as before", () => {
   it("accepts groups/fallbackView and resolves views by name", async () => {
-    vi.stubGlobal("fetch", async () => new Response("{}"));
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [], views: {}, flows: {} })));
     await configureMcpCore({ groups: "/g.json", fallbackView: "Fallback", transport: async () => null });
     vi.unstubAllGlobals();
 

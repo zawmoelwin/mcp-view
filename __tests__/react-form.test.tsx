@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 async function configure(transport: (request: ToolRequest) => Promise<unknown>) {
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [{
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
     name: "list",
     inputSchema: { type: "object", properties: { parent: {}, page: {}, q: {} } },
     _meta: { method: "GET", path: "/list" },
@@ -108,7 +108,7 @@ describe("ToolForm", () => {
   });
 
   it("shows the real tool and confirms before running one that can write", async () => {
-    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ tools: [
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [
       { name: "refund_order", description: "Refund an order", inputSchema: { type: "object", properties: {} },
         _meta: { method: "POST", path: "/refund" } },
       { name: "find_order", description: "Find orders", inputSchema: { type: "object", properties: {} },
@@ -270,6 +270,33 @@ describe("ToolForm", () => {
     await click(loadMore);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect([...container.querySelectorAll("details li")].map((li) => li.textContent)).toEqual(["a", "b", "c"]);
+  });
+
+  it("retries the page that failed, e.g. after a 401 and a token refresh", async () => {
+    let expired = true;
+    const pages: Record<number, unknown[]> = { 1: [{ id: "a" }, { id: "b" }], 2: [{ id: "c" }] };
+    await configure(async (request) => {
+      if (expired) throw new Error("HTTP 401");
+      return pages[Number(request.query.page)];
+    });
+    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "multiselect",
+      source: { tool: "list", value: "id", label: "id", paging: { param: "page", size: 2 } } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    const rows = () => [...container.querySelectorAll("details li")].map((li) => li.textContent);
+    expect(container.textContent).toContain("HTTP 401");
+
+    expired = false;
+    await click(button("Retry"));
+    expect(rows()).toEqual(["a", "b"]);
+    expect(container.textContent).not.toContain("HTTP 401");
+
+    expired = true; // fails again on "Load more": Retry asks for page 2, not page 1
+    await click(button("Load more"));
+    expired = false;
+    await click(button("Retry"));
+    expect(rows()).toEqual(["a", "b", "c"]);
   });
 
   it.each([false, true])("ignores a stale response after a parent changes (failure: %s)", async (failure) => {

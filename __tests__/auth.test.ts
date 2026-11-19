@@ -14,7 +14,7 @@ const tool: McpToolMeta = {
 
 function mockConfig(tools = [tool]) {
   vi.stubGlobal("fetch", async (url: string) =>
-    new Response(JSON.stringify(url.includes("tools") ? { tools } : {})),
+    new Response(JSON.stringify({ tools, views: {}, flows: {} })),
   );
 }
 
@@ -41,7 +41,7 @@ describe("request authentication", () => {
     });
     expect(transport.mock.calls[1][0].headers).toEqual({ "X-Custom-Token": "second" });
     expect(auth).toHaveBeenCalledTimes(2);
-    expect(auth).toHaveBeenLastCalledWith(null, { method: "GET", path: "/api/customers", query: {} });
+    expect(auth).toHaveBeenLastCalledWith(null, { tool: tool.name, method: "GET", path: "/api/customers", query: {} });
   });
 
   it("passes the routed request to auth and preserves its serialized payload exactly", async () => {
@@ -65,7 +65,7 @@ describe("request authentication", () => {
 
     expect(auth).toHaveBeenCalledWith(
       { payload: { lines: [1, 2] } },
-      { method: "PATCH", path: "/orders/a%2Fb", query: { verbose: false } },
+      { tool: "update_order", method: "PATCH", path: "/orders/a%2Fb", query: { verbose: false } },
     );
     expect(transport).toHaveBeenCalledWith({
       tool: "update_order", input: { order_id: "a/b", verbose: false, payload: { lines: [1, 2] } },
@@ -94,6 +94,18 @@ describe("request authentication", () => {
     await executeTool(tool.name, {});
     expect(transport.mock.calls[0][0].headers).toBe(result.header);
     expect(transport.mock.calls[0][0].body).toBe(result.payload);
+  });
+
+  it("tells auth the tool and the idempotency key, so a signer can include or skip them", async () => {
+    const plain: McpToolMeta = { name: "summarize", description: "", inputSchema: { type: "object", properties: {} } };
+    mockConfig([tool, plain]);
+    const auth = vi.fn<AuthProvider>((payload) => ({ header: {}, payload }));
+    await configureMcpCore({ auth, transport: async () => null });
+
+    await executeTool(tool.name, {}, { idempotencyKey: "key-1" });
+    await executeTool("summarize", {});
+    expect(auth.mock.calls[0][1]).toEqual({ tool: tool.name, method: "GET", path: "/api/customers", query: {}, idempotencyKey: "key-1" });
+    expect(auth.mock.calls[1][1]).toEqual({ tool: "summarize", method: "", path: "", query: {} });
   });
 
   it("awaits user authentication before invoking the transport", async () => {
