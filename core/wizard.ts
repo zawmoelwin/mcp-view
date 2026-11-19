@@ -10,10 +10,12 @@
  * non-final wizard step shows "Next" — with no special-casing in the UI.
  */
 import { getMcpToolByName, isReadOnlyTool } from "./config";
-import { extractList } from "./display";
+import { extractList, resolveRef } from "./display";
+import { schemaToFormSpec, sortByDependency } from "./form";
 import type {
   FlowDef,
   FlowStep,
+  FormSpec,
   StepContribution,
   StepDescriptor,
   WizardContext,
@@ -45,17 +47,6 @@ export function createWizard(
   };
 }
 
-/** Resolve a "$.step.field.path" reference against the context, else return the literal. */
-export function resolveRef(ref: unknown, ctx: Record<string, unknown>): unknown {
-  if (typeof ref !== "string" || !ref.startsWith("$.")) return ref;
-  let cur: unknown = ctx;
-  for (const part of ref.slice(2).split(".")) {
-    if (cur == null || typeof cur !== "object") return undefined;
-    cur = (cur as Record<string, unknown>)[part];
-  }
-  return cur;
-}
-
 /**
  * Resolve a step's inputs: explicit refs/literals win, then auto-carry by name from
  * the flow's initial params for any key not explicitly mapped.
@@ -74,10 +65,35 @@ export function stepTools(step: FlowStep): string[] {
   return [step.tool, step.form?.tool].filter((t): t is string => !!t);
 }
 
+/**
+ * The form a step shows, or undefined when it shows none (a select, or an auto-run).
+ * Uses the step's own form, else one built from the tool's schema. Fields wired to an
+ * earlier step ("$.order.result.id") are left out once they have a value: it is fixed,
+ * and the form lists it read-only. Values the caller or model gave stay editable.
+ */
+function stepForm(step: FlowStep, inputs: Record<string, unknown>, autoRun: boolean): FormSpec | undefined {
+  if (step.kind === "select" || autoRun || !step.tool) return step.form;
+  const tool = getMcpToolByName(step.tool);
+  const form = step.form ?? (tool ? schemaToFormSpec(tool) : { tool: step.tool, fields: [] });
+  const wired = new Set(
+    // A ref that found nothing (an earlier step returned no id) stays a field to fill in.
+    Object.entries(step.inputs ?? {}).flatMap(([k, v]) =>
+      typeof v === "string" && v.startsWith("$.") && inputs[k] != null ? [k] : [],
+    ),
+  );
+  return { ...form, fields: sortByDependency(form.fields.filter((field) => !wired.has(field.name))) };
+}
+
 export function currentStep(state: WizardState): StepDescriptor {
   const step = state.flow.steps[state.stepIndex];
   const terminal = state.stepIndex >= state.flow.steps.length - 1;
   const readOnly = stepTools(step).every((t) => isReadOnlyTool(getMcpToolByName(t)));
+  const inputs = resolveStepInputs(step, state.context);
+  const required = step.tool ? (getMcpToolByName(step.tool)?.inputSchema?.required ?? []) : [];
+  const complete = required.every((k) => inputs[k] != null && inputs[k] !== "");
+  // A write never runs on render: StrictMode or a remount would run it twice, unseen.
+  // A read missing a required input asks for it instead of failing.
+  const autoRun = step.kind === "tool" && (step.autoRun ?? false) && readOnly && complete;
   return {
     stepId: step.id,
     kind: step.kind,
@@ -88,11 +104,10 @@ export function currentStep(state: WizardState): StepDescriptor {
         ? (extractList(resolveRef(step.from, state.context)) ?? undefined)
         : undefined,
     selectMode: step.selectMode ?? "single",
-    inputs: resolveStepInputs(step, state.context),
-    // A write never runs on render: StrictMode or a remount would run it twice, unseen.
-    autoRun: (step.autoRun ?? false) && readOnly,
+    inputs,
+    autoRun,
     readOnly,
-    form: step.form,
+    form: stepForm(step, inputs, autoRun),
     action: {
       label: terminal ? (step.submitLabel ?? "Submit") : (step.nextLabel ?? "Next"),
       terminal,

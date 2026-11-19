@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { configureMcpCore } from "../core/config";
+import type { McpToolMeta, ToolRequest } from "../core/types";
+import { WizardRunner } from "../react/wizard";
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+const tool = (name: string, method: string, params: string[], required: string[] = []): McpToolMeta => ({
+  name,
+  description: name,
+  inputSchema: {
+    type: "object",
+    properties: Object.fromEntries(params.map((p) => [p, { type: p.endsWith("_id") ? "integer" : "string" }])),
+    required,
+  },
+  _meta: { method, path: `/${name}` },
+});
+
+async function setup(respond: (req: ToolRequest) => unknown) {
+  const calls: ToolRequest[] = [];
+  await configureMcpCore({
+    tools: [
+      tool("get_order", "GET", ["order_id"], ["order_id"]),
+      tool("update_carrier", "POST", ["order_id", "carrier"], ["order_id", "carrier"]),
+    ],
+    views: {},
+    flows: {},
+    transport: async (req) => (calls.push(req), respond(req)),
+  });
+  return calls;
+}
+
+const text = () => container.textContent ?? "";
+const button = (label: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
+async function click(element: Element) {
+  await act(async () => (element as HTMLElement).click());
+}
+
+async function type(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("WizardRunner", () => {
+  it("runs a procedure: auto-runs the complete read, picks a row, then asks only for the unwired input", async () => {
+    const calls = await setup((req) =>
+      req.tool === "get_order" ? { id: 7, lines: [{ id: 1, sku: "SKU-1" }, { id: 2, sku: "SKU-2" }] } : { ok: true },
+    );
+    const onDone = vi.fn();
+    const intent = { procedure: [
+      { id: "order", tool: "get_order", kind: "tool" as const },
+      { id: "line", tool: "get_order", kind: "select" as const, from: "$.order.result.lines" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ], params: { order_id: 7 } };
+    await act(async () => root.render(<WizardRunner intent={intent} onDone={onDone} />));
+
+    // The read had its required order_id, so it ran without a form.
+    expect(calls.map((c) => c.path)).toEqual(["/get_order"]);
+    expect(text()).toContain("SKU-1"); // the order's result view, then the line picker
+
+    await click(container.querySelectorAll('input[type="radio"]')[1]);
+    await click(button("Next"));
+
+    // order_id comes from step 1: shown read-only under "Also sent", not as an editable field.
+    const legends = [...container.querySelectorAll("legend")].map((l) => l.textContent);
+    expect(legends).toEqual(["carrier *", "Also sent"]);
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await click(button("Submit"));
+    expect(text()).toContain("This can change data");
+    await click(button("Confirm"));
+
+    expect(calls[1]).toMatchObject({ path: "/update_carrier", input: { order_id: 7, carrier: "UPS" } });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone.mock.calls[0][0].context.apply.result).toEqual({ ok: true });
+  });
+
+  it("shows a complete single read as its view, and a form when a required input is missing", async () => {
+    const calls = await setup(() => ({ id: 7, status: "open" }));
+    await act(async () => root.render(<WizardRunner key="a" intent={{ tool_name: "get_order", params: { order_id: 7 } }} />));
+    expect(calls).toHaveLength(1);
+    expect(container.querySelector("form")).toBeNull();
+    expect(text()).toContain('"status": "open"');
+
+    await act(async () => root.render(<WizardRunner key="b" intent={{ tool_name: "get_order" }} />));
+    expect(calls).toHaveLength(1);
+    expect(container.querySelector("legend")?.textContent).toBe("order_id *");
+  });
+
+  it("refuses a procedure that writes before its last step", async () => {
+    await setup(() => null);
+    const intent = { procedure: [{ tool: "update_carrier" }, { tool: "get_order" }] };
+    await act(async () => root.render(<WizardRunner intent={intent} />));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("can change data");
+  });
+});

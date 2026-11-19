@@ -109,3 +109,25 @@ describe("wizard reducer", () => {
     expect(advanceWith(s1, { selection: null }, "line").stepIndex).toBe(2);
   });
 });
+
+describe("step form or view", () => {
+  it("auto-runs only complete read tool steps; everything else gets a form", () => {
+    const tool = (name: string, method: string, required: string[]) => ({
+      name, description: "", _meta: { method, path: "/" },
+      inputSchema: { type: "object", properties: { order_id: { type: "integer" }, note: { type: "string" } }, required },
+    });
+    __primeToolsForTest([tool("get_order", "GET", ["order_id"]), tool("save", "POST", [])]);
+    const step = (s: Partial<FlowDef["steps"][number]>, params = {}) =>
+      currentStep(createWizard({ label: "x", steps: [{ id: "s", kind: "tool", autoRun: true, ...s }] }, params));
+
+    expect(step({ tool: "get_order" }, { order_id: 7 })).toMatchObject({ autoRun: true, form: undefined });
+    expect(step({ tool: "get_order" }).form?.fields.map((f) => f.name)).toEqual(["order_id", "note"]);
+    expect(step({ tool: "save" }).autoRun).toBe(false);
+    expect(step({ kind: "select", tool: "get_order", from: "$.params.input.rows" }, { order_id: 7 }).autoRun).toBe(false);
+    // A field wired to an earlier step is fixed, not editable.
+    const wired = { tool: "save", inputs: { order_id: "$.params.input.id" } };
+    expect(step(wired, { id: 7 }).form?.fields.map((f) => f.name)).toEqual(["note"]);
+    // ...unless the earlier step had nothing there: then the user fills it in.
+    expect(step(wired).form?.fields.map((f) => f.name)).toEqual(["order_id", "note"]);
+  });
+});

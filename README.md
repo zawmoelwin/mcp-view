@@ -385,6 +385,7 @@ those. `autoRun` only takes effect on read-only steps. On a write it is ignored 
 waits for a click, because a re-render or React StrictMode would otherwise run it twice
 without the user seeing it. A `POST` that only calculates, like the rate quote above, can
 auto-run once its tool has `"annotations": { "readOnlyHint": true }` in `mcp-tools.json`.
+A read also waits while a required input is missing, and shows a form for it instead.
 
 **Model procedures read first and write last.** In a `{ procedure: [...] }` intent, every
 step before the last must be read-only: searches and lookups gather the data, the user fills
@@ -814,11 +815,47 @@ its options from the source tool, `enum` (or `items.enum`) → inline options, `
 `text`. `required`, `title` (label), `description` and `default` are carried over. With no
 LLM to pick the row fields, `x-source.value` defaults to `"id"` and `label` to the value
 field, so set `label` (a field or a `"{code} · {name}"` template) for readable choices.
-`x-source` has no paging keys, so only the source's first page loads. Drop params you
-don't want shown (e.g. `cursor`, `limit`) by filtering `spec.fields`.
+`x-source` has no paging keys, so only the source's first page loads. Fields come in
+dependency order: a field whose `x-source.params` reads `$.order_id` is placed after
+`order_id`, so the user picks the order before its lines (`sortByDependency(fields)` does
+this for any field list). Drop params you don't want shown (e.g. `cursor`, `limit`) by
+filtering `spec.fields`.
+
+`currentStep()` already does this for wizard steps, so you rarely call it yourself.
 
 For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
 `dependsOn(field)` and `missingDeps(field, values)`.
+
+### Run an intent in chat: `WizardRunner`
+
+Hand each tool call from the model to `WizardRunner`. It decides, step by step, whether to
+show a form or a view, runs the tools, and renders each result with its view from
+`mcp-views.json`:
+
+```tsx
+import { resultForModel } from "@zawmoelwin/mcp-view/core";
+import { WizardRunner } from "@zawmoelwin/mcp-view/react";
+
+<WizardRunner
+  key={block.id}                                     // one per tool call
+  intent={{ tool_name: block.name, params: block.input }}
+  onDone={(state) => sendToolResult(block.id, resultForModel(state.context))}
+/>
+```
+
+| Step | Shows |
+|------|-------|
+| A read with every required input (a single tool, a procedure step, or a flow step with `autoRun`) | Runs at once; shows the result's view |
+| A write, a read missing input, or a `form` step | `ToolForm`: the step's own form, else one built by `schemaToFormSpec`. Writes ask for confirmation |
+| `select` | A picker over `selectFrom`; rows are labelled by their `label`, `name`, `title`, `sku` or `id` |
+
+Inputs wired from an earlier step (`"order_id": "$.order.result.id"`) are fixed: the form
+lists them read-only under "Also sent" instead of as editable fields. Values the model put in
+the intent stay editable. A procedure that writes before its last step is refused with an
+error in place of the wizard. `onDone` fires once, when the last step completes. The runner
+has no cancel button or chrome; render those around it.
+
+To drive the steps yourself, or in another framework, use the core directly:
 
 ### Run a tool / flow from an LLM intent
 
@@ -830,7 +867,8 @@ import { getViewByName } from "@/lib/mcp-framework/react";
 let state = buildWizard(intent);             // flow → wizard · single tool → one-step flow
 
 const step = currentStep(state);             // { kind, toolName, viewKey, inputs, action, selectFrom }
-// render: form (tool/form) or dropdown (select); button label = step.action.label
+// render: step.autoRun → run it now, then show its view; else step.form → ToolForm;
+// select → picker over step.selectFrom. Button label = step.action.label
 
 // on submit:
 // Pass step.stepId and apply to the latest state: if this step already advanced
@@ -949,7 +987,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
@@ -963,6 +1001,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 - `configureMcpReact(cfg)`
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
 - `<ToolForm spec initial? submitLabel? confirmWrites? allowResubmit? onSubmit />` — renders an LLM-built `FormSpec`
+- `<WizardRunner intent onDone? />` — runs a flow, procedure, form or single tool in place: forms where input is needed, views for results
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 

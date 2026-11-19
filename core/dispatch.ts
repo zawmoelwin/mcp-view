@@ -9,7 +9,7 @@
  *   - intent carries a procedure → run that ad-hoc procedure (writes only in the last
  *                                  step, unless the host allows the tool mid-flow)
  *   - intent carries a form      → one-step flow rendering that LLM-built form
- *   - name is a single tool      → one-step flow (just a form)
+ *   - name is a single tool      → one-step flow (runs a complete read, else a form)
  *
  * All four entry shapes collapse to a WizardState; the UI never special-cases them.
  */
@@ -78,7 +78,8 @@ function singleToolFlow(toolName: string): FlowDef {
   const meta = getMcpToolByName(toolName);
   return {
     label: meta?.description ?? toolName,
-    steps: [{ id: toolName, kind: "tool", tool: toolName }],
+    // A complete read runs straight to its view; a write or a missing param shows a form.
+    steps: [{ id: toolName, kind: "tool", tool: toolName, autoRun: true }],
   };
 }
 
@@ -99,6 +100,8 @@ function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
         id,
         kind: s.kind ?? "tool",
         tool: s.tool,
+        // Like a single tool: a complete read shows its view, anything else its form.
+        autoRun: (s.kind ?? "tool") === "tool",
         view: s.view,
         inputs: s.inputs,
         from: s.from,

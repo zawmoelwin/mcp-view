@@ -4,10 +4,9 @@
  * options for fields that declare a `source` — lists too long or too dependent on
  * other fields for the LLM to inline.
  */
-import { extractList } from "./display";
+import { extractList, resolveRef } from "./display";
 import { isReadOnlyTool, loadMcpTools } from "./config";
 import { executeTool } from "./executor";
-import { resolveRef } from "./wizard";
 import type { FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
 
 type ParamSchema = McpToolMeta["inputSchema"]["properties"][string];
@@ -50,8 +49,31 @@ export function schemaToFormSpec(tool: McpToolMeta): FormSpec {
   const required = new Set(tool.inputSchema?.required ?? []);
   return {
     tool: tool.name,
-    fields: Object.entries(properties).map(([name, prop]) => paramField(name, prop, required.has(name))),
+    fields: sortByDependency(
+      Object.entries(properties).map(([name, prop]) => paramField(name, prop, required.has(name))),
+    ),
   };
+}
+
+/**
+ * Put each field after the fields its source reads ("$.order_id"), so the user picks
+ * an order before its lines. Otherwise keeps the given order; a cycle stays as given.
+ */
+export function sortByDependency(fields: FormFieldSpec[]): FormFieldSpec[] {
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  const sorted: FormFieldSpec[] = [];
+  const seen = new Set<string>();
+  const visit = (field: FormFieldSpec) => {
+    if (seen.has(field.name)) return;
+    seen.add(field.name);
+    for (const name of dependsOn(field)) {
+      const parent = byName.get(name);
+      if (parent) visit(parent);
+    }
+    sorted.push(field);
+  };
+  fields.forEach(visit);
+  return sorted;
 }
 
 /** Fields a source's `params` reference ("$.order_id" → "order_id"). */

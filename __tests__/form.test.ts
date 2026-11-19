@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
 import { buildWizard } from "../core/dispatch";
-import { dependsOn, loadOptions, missingDeps, schemaToFormSpec } from "../core/form";
+import { dependsOn, loadOptions, missingDeps, schemaToFormSpec, sortByDependency } from "../core/form";
 import { currentStep } from "../core/wizard";
 import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
 
@@ -135,5 +135,16 @@ describe("schemaToFormSpec", () => {
     ]);
     // The x-source dependency drives cascading reloads in ToolForm.
     expect(dependsOn(spec.fields[1])).toEqual(["order_id"]);
+  });
+});
+
+describe("sortByDependency", () => {
+  it("moves a field after the fields its source reads, keeping the rest in order", () => {
+    const pick = (name: string, ...deps: string[]): FormFieldSpec => ({
+      name, type: "select",
+      source: { tool: "t", value: "id", label: "id", params: Object.fromEntries(deps.map((d) => [d, `$.${d}`])) },
+    });
+    const fields = [pick("line_ids", "order_id"), { name: "note", type: "text" as const }, pick("order_id", "customer_id"), pick("customer_id"), pick("a", "b"), pick("b", "a")];
+    expect(sortByDependency(fields).map((f) => f.name)).toEqual(["customer_id", "order_id", "line_ids", "note", "b", "a"]);
   });
 });

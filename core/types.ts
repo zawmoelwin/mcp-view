@@ -240,11 +240,18 @@ export type StepDescriptor = {
   selectMode?: "single" | "multi";
   /** resolved inputs (refs + auto-carry) to prefill a form / feed an autoRun. */
   inputs: Record<string, unknown>;
-  /** Run without a click. Only ever true for read-only tools, so it can't repeat a write. */
+  /**
+   * Run without a click and show the result's view. Only true for read-only tools with
+   * every required input, so it can't repeat a write. When false, render `form`.
+   */
   autoRun: boolean;
   /** false when the step's tool can change data: confirm before running it. */
   readOnly: boolean;
-  /** form steps: the LLM-built form (render with the adapter's ToolForm). */
+  /**
+   * Tool and form steps that don't auto-run: the form to show (render with the adapter's
+   * ToolForm, prefilled with `inputs`). The step's own form, else built from the tool's
+   * schema; fields in dependency order, fields wired to earlier steps left out.
+   */
   form?: FormSpec;
   /** The whole "submit vs next": terminal=true on the last step. */
   action: { label: string; terminal: boolean };

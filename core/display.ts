@@ -24,6 +24,17 @@ export function extractList(result: unknown): unknown[] | null {
   return null;
 }
 
+/** Resolve a "$.step.field.path" reference against the context, else return the literal. */
+export function resolveRef(ref: unknown, ctx: Record<string, unknown>): unknown {
+  if (typeof ref !== "string" || !ref.startsWith("$.")) return ref;
+  let cur: unknown = ctx;
+  for (const part of ref.slice(2).split(".")) {
+    if (cur == null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
 /**
  * JSON.stringify for display that can't throw: BigInt becomes a string and a circular
  * reference becomes "[Circular]". A value shared between branches (not a cycle) is
