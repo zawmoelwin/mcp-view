@@ -797,6 +797,26 @@ the form stays disabled until it finishes. Controls are re-enabled afterward; re
 or thrown errors appear in the form, preserving the entered values for a retry.
 It uses the shared core submission controller described below.
 
+#### Without the LLM: `schemaToFormSpec(tool)`
+
+For a plain `{ tool_name }` call, build the form from the tool's `inputSchema` instead:
+
+```tsx
+import { getMcpToolByName, schemaToFormSpec } from "@zawmoelwin/mcp-view/core";
+
+const spec = schemaToFormSpec(getMcpToolByName(intent.tool_name)!);
+<ToolForm spec={spec} initial={intent.params} onSubmit={...} />
+```
+
+Each param becomes a field: `x-source` → a `select` (`multiselect` for arrays) that loads
+its options from the source tool, `enum` (or `items.enum`) → inline options, `integer` /
+`number` / `boolean` → that type, `object` and other arrays → `json`, anything else →
+`text`. `required`, `title` (label), `description` and `default` are carried over. With no
+LLM to pick the row fields, `x-source.value` defaults to `"id"` and `label` to the value
+field, so set `label` (a field or a `"{code} · {name}"` template) for readable choices.
+`x-source` has no paging keys, so only the source's first page loads. Drop params you
+don't want shown (e.g. `cursor`, `limit`) by filtering `spec.fields`.
+
 For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
 `dependsOn(field)` and `missingDeps(field, values)`.
 
@@ -929,7 +949,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,

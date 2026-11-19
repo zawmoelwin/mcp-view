@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
 import { buildWizard } from "../core/dispatch";
-import { dependsOn, loadOptions, missingDeps } from "../core/form";
+import { dependsOn, loadOptions, missingDeps, schemaToFormSpec } from "../core/form";
 import { currentStep } from "../core/wizard";
 import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
 
@@ -96,5 +96,44 @@ describe("form intent", () => {
     const step = currentStep(buildWizard({ form, params: { order_id: 7 } }));
     expect(step).toMatchObject({ kind: "form", toolName: "update_orders_carrier", form, inputs: { order_id: 7 } });
     expect(step.action).toEqual({ label: "Apply", terminal: true });
+  });
+});
+
+describe("schemaToFormSpec", () => {
+  it("maps each param to a field by x-source, enum, then JSON type", () => {
+    const spec = schemaToFormSpec({
+      name: "update_order",
+      description: "",
+      inputSchema: {
+        type: "object",
+        properties: {
+          order_id: { type: "integer", _in: "path", title: "Order", "x-source": { tool: "list_orders", label: "order_number", search: "q" } },
+          line_ids: { type: "array", items: { type: "integer" }, "x-source": { tool: "get_order_lines", value: "line_id", params: { order_id: "$.order_id" } } },
+          status: { type: "string", enum: ["open", "held"], default: "open" },
+          tags: { type: "array", items: { enum: ["a", "b"] } },
+          urgent: { type: "boolean" },
+          qty: { type: "number", description: "How many" },
+          address: { type: "object" },
+          note: {},
+        },
+        required: ["order_id", "status"],
+      },
+    });
+    expect(spec.tool).toBe("update_order");
+    expect(spec.fields).toEqual([
+      { name: "order_id", label: "Order", type: "select", required: true,
+        source: { tool: "list_orders", value: "id", label: "order_number", search: "q", params: undefined } },
+      { name: "line_ids", type: "multiselect", required: false,
+        source: { tool: "get_order_lines", value: "line_id", label: "line_id", search: undefined, params: { order_id: "$.order_id" } } },
+      { name: "status", type: "select", required: true, default: "open",
+        options: [{ value: "open", label: "open" }, { value: "held", label: "held" }] },
+      { name: "tags", type: "multiselect", required: false, options: [{ value: "a", label: "a" }, { value: "b", label: "b" }] },
+      { name: "urgent", type: "boolean", required: false },
+      { name: "qty", type: "number", required: false, description: "How many" },
+      { name: "address", type: "json", required: false },
+      { name: "note", type: "text", required: false },
+    ]);
+    // The x-source dependency drives cascading reloads in ToolForm.
+    expect(dependsOn(spec.fields[1])).toEqual(["order_id"]);
   });
 });

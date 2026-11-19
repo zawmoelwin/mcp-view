@@ -8,7 +8,51 @@ import { extractList } from "./display";
 import { isReadOnlyTool, loadMcpTools } from "./config";
 import { executeTool } from "./executor";
 import { resolveRef } from "./wizard";
-import type { FormFieldSpec, FormOption, OptionSource } from "./types";
+import type { FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
+
+type ParamSchema = McpToolMeta["inputSchema"]["properties"][string];
+
+const enumOptions = (values: unknown[]): FormOption[] => values.map((value) => ({ value, label: String(value) }));
+
+/** One param's field: x-source → picker, enum → select, else by JSON type. */
+function paramField(name: string, prop: ParamSchema, required: boolean): FormFieldSpec {
+  const field: FormFieldSpec = { name, type: "text", required };
+  if (typeof prop.title === "string") field.label = prop.title;
+  if (prop.description) field.description = prop.description;
+  if (prop.default !== undefined) field.default = prop.default;
+  const isArray = prop.type === "array";
+  const xs = prop["x-source"];
+  const choices = isArray ? prop.items?.enum : prop.enum;
+  if (xs?.tool) {
+    field.type = isArray ? "multiselect" : "select";
+    // Without the LLM to pick fields, assume rows carry `id`; set `label` in x-source
+    // (a field or "{a} · {b}" template) to show something readable.
+    const value = xs.value ?? "id";
+    // ponytail: x-source has no paging keys, so only the first page loads; add them when a list outgrows it.
+    field.source = { tool: xs.tool, value, label: xs.label ?? value, search: xs.search, params: xs.params };
+  } else if (Array.isArray(choices) && choices.length > 0) {
+    field.type = isArray ? "multiselect" : "select";
+    field.options = enumOptions(choices);
+  } else if (prop.type === "integer" || prop.type === "number" || prop.type === "boolean") {
+    field.type = prop.type;
+  } else if (prop.type === "object" || isArray) {
+    field.type = "json";
+  }
+  return field;
+}
+
+/**
+ * Build a form for a tool straight from its inputSchema, no LLM needed: a plain
+ * `{ tool_name }` call gets real fields, with lookups wherever a param has `x-source`.
+ */
+export function schemaToFormSpec(tool: McpToolMeta): FormSpec {
+  const properties = tool.inputSchema?.properties ?? {};
+  const required = new Set(tool.inputSchema?.required ?? []);
+  return {
+    tool: tool.name,
+    fields: Object.entries(properties).map(([name, prop]) => paramField(name, prop, required.has(name))),
+  };
+}
 
 /** Fields a source's `params` reference ("$.order_id" → "order_id"). */
 export function dependsOn(field: FormFieldSpec): string[] {
