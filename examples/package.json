@@ -1,0 +1,31 @@
+{
+  "name": "mcp-view-examples",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:react": "vite react-app --config react-app/vite.config.ts",
+    "dev:vue": "vite vue-app --config vue-app/vite.config.ts",
+    "typecheck:react": "tsc -p react-app/tsconfig.json",
+    "typecheck:vue": "vue-tsc -p vue-app/tsconfig.json",
+    "typecheck": "npm run typecheck:react && npm run typecheck:vue",
+    "build:react": "vite build react-app",
+    "build:vue": "vite build vue-app",
+    "build": "npm run build:react && npm run build:vue",
+    "drive": "node scripts/drive.mjs"
+  },
+  "dependencies": {
+    "@zawmoelwin/mcp-view": "file:..",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "@vitejs/plugin-vue": "^6",
+    "typescript": "^5.9",
+    "vite": "^8.3.8",
+    "vue-tsc": "^3"
+  }
+}
