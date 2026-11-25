@@ -1,0 +1,76 @@
+{
+  "flows": {
+    "update_order_carrier": {
+      "label": "Update Order Carrier",
+      "icon": "Truck",
+      "group": "daily_operations",
+      "description": "Look up an order, pick a line, quote carriers, apply.",
+      "params": {
+        "properties": { "order_id": { "type": "integer" } },
+        "required": ["order_id"]
+      },
+      "steps": [
+        {
+          "id": "order",
+          "kind": "tool",
+          "tool": "get_order",
+          "inputs": { "order_id": "$.params.input.order_id" },
+          "view": "OrderDetailToolView",
+          "nextLabel": "Select line"
+        },
+        { "id": "line", "kind": "select", "from": "$.order.result.lines", "selectMode": "single", "nextLabel": "Find carriers" },
+        {
+          "id": "quote",
+          "kind": "tool",
+          "tool": "create_orders_rate-quote",
+          "inputs": {
+            "warehouse_id": "$.order.result.warehouse_id",
+            "ship_to": "$.order.result.ship_to",
+            "lines": "$.line.selection"
+          },
+          "autoRun": true,
+          "view": "card-grid",
+          "nextLabel": "Pick carrier"
+        },
+        { "id": "carrier", "kind": "select", "from": "$.quote.result.rates", "selectMode": "single", "nextLabel": "Apply" },
+        {
+          "id": "apply",
+          "kind": "tool",
+          "tool": "update_orders_carrier",
+          "inputs": { "order_id": "$.order.result.id", "carrier": "$.carrier.selection.carrier" },
+          "view": "OrderDetailToolView",
+          "submitLabel": "Update Carrier"
+        }
+      ]
+    },
+
+    "refund_order": {
+      "label": "Refund an order",
+      "icon": "Undo2",
+      "group": "daily_operations",
+      "description": "Look up an order, then confirm the refund on a form.",
+      "params": {
+        "properties": { "order_id": { "type": "integer" } },
+        "required": ["order_id"]
+      },
+      "steps": [
+        {
+          "id": "order",
+          "kind": "tool",
+          "tool": "get_order",
+          "inputs": { "order_id": "$.params.input.order_id" },
+          "view": "OrderDetailToolView",
+          "nextLabel": "Refund this order"
+        },
+        {
+          "id": "refund",
+          "kind": "tool",
+          "tool": "create_order_refund",
+          "inputs": { "order_id": "$.order.result.id" },
+          "view": "OrderDetailToolView",
+          "submitLabel": "Refund order"
+        }
+      ]
+    }
+  }
+}
