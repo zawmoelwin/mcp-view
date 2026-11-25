@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
-import type { FormSpec, ToolRequest } from "../core/types";
+import type { FormSpec, ToolRequest, Transport } from "../core/types";
 import { ToolForm } from "../react/form";
 
 const KEY = { idempotencyKey: expect.any(String) };
@@ -27,7 +27,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function configure(transport: (request: ToolRequest) => Promise<unknown>) {
+async function configure(transport: Transport) {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
     name: "list",
     inputSchema: { type: "object", properties: { parent: {}, page: {}, q: {} } },
@@ -270,6 +270,22 @@ describe("ToolForm", () => {
     await click(loadMore);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect([...container.querySelectorAll("details li")].map((li) => li.textContent)).toEqual(["a", "b", "c"]);
+  });
+
+  it("cancels the in-flight page when a newer search replaces it", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    await configure((_request, context) => (signals.push(context.signal), new Promise(() => {})));
+    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "select",
+      source: { tool: "list", value: "id", label: "id", search: "q" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(signals).toHaveLength(1);
+
+    await change(container.querySelector('input[type="search"]')!, "acme");
+    expect(signals[0]?.aborted).toBe(true); // before the debounce: the old page can't land
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(signals).toHaveLength(2);
+    expect(signals[1]?.aborted).toBe(false);
   });
 
   it("retries the page that failed, e.g. after a 401 and a token refresh", async () => {

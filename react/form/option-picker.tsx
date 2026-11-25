@@ -19,15 +19,20 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
   // Keep labels for selected options after searching or paging hides their rows.
   const labels = useRef(new Map<unknown, string>(field.options?.map((option) => [option.value, option.label])));
   const request = useRef(0);
+  // Cancels the in-flight page when a newer search, a parent change or unmount replaces it.
+  const inFlight = useRef<AbortController | null>(null);
   const missing = missingDeps(field, values);
   const queryKey = JSON.stringify([source, dependsOn(field).map((name) => values[name]), search]);
 
   const fetchPage = async (nextPage: number) => {
     if (!source || missing.length > 0) return;
     const id = ++request.current;
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
     setLoading(true);
     try {
-      const result = await loadOptions(source, values, { search, page: nextPage });
+      const result = await loadOptions(source, values, { search, page: nextPage, signal: controller.signal });
       if (id !== request.current) return;
       for (const option of result.options) labels.current.set(option.value, option.label);
       setLoaded((previous) => {
@@ -60,6 +65,7 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
       clearTimeout(timer);
       // Invalidate immediately, including the gap before the next debounced fetch.
       request.current++;
+      inFlight.current?.abort();
     };
     // queryKey tracks the source, its referenced values, and search by JSON content.
     // eslint-disable-next-line react-hooks/exhaustive-deps

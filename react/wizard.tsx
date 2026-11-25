@@ -47,7 +47,13 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
   const done = useRef(onDone);
   done.current = onDone;
   const [auto, setAuto] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
-  const ran = useRef<string | null>(null);
+  // Form submits are cancelled on unmount (logout, user switch), so a late result can't land.
+  const mounted = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    mounted.current = controller;
+    return () => controller.abort();
+  }, []);
   const step = isDone(state) ? null : currentStep(state);
 
   const advance = (contribution: StepContribution, stepId: string) => {
@@ -57,26 +63,33 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
     if (isDone(next)) done.current?.(next);
   };
 
-  const run = async (current: StepDescriptor, input: Record<string, unknown>, idempotencyKey?: string) => {
-    const result = await executeTool(current.toolName!, input, { idempotencyKey });
+  const run = async (
+    current: StepDescriptor,
+    input: Record<string, unknown>,
+    { idempotencyKey, signal = mounted.current.signal }: { idempotencyKey?: string; signal?: AbortSignal } = {},
+  ) => {
+    const result = await executeTool(current.toolName!, input, { idempotencyKey, signal });
     advance({ input, result }, current.stepId);
   };
 
-  const runAuto = (current: StepDescriptor) => {
+  const runAuto = (current: StepDescriptor, signal: AbortSignal) => {
     setAuto({ pending: true, error: null });
-    run(current, current.inputs).then(
+    run(current, current.inputs, { signal }).then(
       () => setAuto({ pending: false, error: null }),
-      (error) => setAuto({ pending: false, error: message(error) }),
+      (error) => !signal.aborted && setAuto({ pending: false, error: message(error) }),
     );
   };
 
+  // The effect's own signal: StrictMode's extra mount aborts the first run and starts
+  // another, so only one result advances. autoRun is only ever true for reads.
+  const [retries, setRetries] = useState(0);
   useEffect(() => {
-    // Once per step: StrictMode runs effects twice. autoRun is only ever true for reads.
-    if (!step?.autoRun || ran.current === step.stepId) return;
-    ran.current = step.stepId;
-    runAuto(step);
+    if (!step?.autoRun) return;
+    const controller = new AbortController();
+    runAuto(step, controller.signal);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step?.stepId]);
+  }, [step?.stepId, retries]);
 
   return (
     <div aria-busy={auto.pending}>
@@ -96,7 +109,7 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
           {auto.error && (
             <>
               <p role="alert">{auto.error}</p>
-              <button type="button" onClick={() => runAuto(step)}>
+              <button type="button" onClick={() => setRetries((count) => count + 1)}>
                 Retry
               </button>
             </>
@@ -108,7 +121,7 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
           spec={step.form}
           initial={step.inputs}
           submitLabel={step.action.label}
-          onSubmit={(values, { idempotencyKey }) => run(step, values, idempotencyKey)}
+          onSubmit={(values, { idempotencyKey }) => run(step, values, { idempotencyKey })}
         />
       ) : null}
     </div>

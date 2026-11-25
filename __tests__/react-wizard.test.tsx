@@ -108,6 +108,19 @@ describe("WizardRunner", () => {
     expect(container.querySelector("legend")?.textContent).toBe("order_id *");
   });
 
+  it("cancels its in-flight call on unmount, e.g. at logout", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    await configureMcpCore({
+      tools: [tool("get_order", "GET", ["order_id"], ["order_id"])], views: {}, flows: {},
+      transport: (_req, context) => (signals.push(context.signal), new Promise(() => {})),
+    });
+    await act(async () => root.render(<WizardRunner intent={{ tool_name: "get_order", params: { order_id: 7 } }} />));
+    expect(signals).toHaveLength(1);
+    await act(async () => root.unmount());
+    expect(signals[0]?.aborted).toBe(true);
+    root = createRoot(container); // afterEach unmounts again
+  });
+
   it("refuses a procedure that writes before its last step", async () => {
     await setup(() => null);
     const intent = { procedure: [{ tool: "update_carrier" }, { tool: "get_order" }] };
