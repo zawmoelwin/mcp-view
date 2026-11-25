@@ -32,15 +32,22 @@ function separateParams(tool: McpToolMeta, input: Record<string, unknown>) {
   return { query, body };
 }
 
+/** Reject once `signal` is aborted; AbortSignal.throwIfAborted is missing on some runtimes. */
+function checkAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw signal.reason ?? new Error("The call was aborted");
+}
+
 export async function executeTool(
   toolName: string,
   input: Record<string, unknown>,
-  { idempotencyKey }: { idempotencyKey?: string } = {},
+  { idempotencyKey, signal }: { idempotencyKey?: string; signal?: AbortSignal } = {},
 ): Promise<unknown> {
+  checkAborted(signal);
   const config = getCoreConfig();
   // Await the load so a call right after configureMcpCore() doesn't race the fetch.
   const tools = await loadMcpTools();
   if (config !== getCoreConfig()) throw new Error("MCP configuration changed during tool load; retry the call");
+  checkAborted(signal);
   const tool = tools.find((t) => t.name === toolName);
   if (!tool) throw new Error(`Unknown tool: ${toolName}`);
 
@@ -50,9 +57,33 @@ export async function executeTool(
   const stripped =
     prefix && (path === prefix || path.startsWith(prefix + "/")) ? path.slice(prefix.length) : path;
   const filledPath = fillPath(stripped, input);
-  const { query, body } = separateParams(tool, input);
+  const { query } = separateParams(tool, input);
   const props = tool.inputSchema?.properties ?? {};
   const declared = Object.fromEntries(Object.entries(input).filter(([k]) => Object.hasOwn(props, k)));
+  // Rebuilt for every auth run, so a signer that adds fields in place starts clean on reauth.
+  const prepared = () => {
+    const { body } = separateParams(tool, input);
+    return Object.keys(body).length > 0 ? body : null;
+  };
+
+  const authenticate = async (): Promise<Pick<ToolRequest, "headers" | "body">> => {
+    const userAuth = config.auth;
+    if (!userAuth) return { body: prepared() };
+    const result = await userAuth(prepared(), {
+      tool: tool.name,
+      method,
+      path: filledPath,
+      query,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    if (!result || typeof result !== "object" || !Object.hasOwn(result, "header") || !Object.hasOwn(result, "payload")) {
+      throw new Error("Auth must return { header, payload }");
+    }
+    if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
+    checkAborted(signal);
+    return { headers: result.header, body: result.payload };
+  };
 
   const request: ToolRequest = {
     tool: tool.name,
@@ -60,29 +91,12 @@ export async function executeTool(
     method,
     path: filledPath,
     query,
-    body: Object.keys(body).length > 0 ? body : null,
+    ...(await authenticate()),
     ...(idempotencyKey ? { idempotencyKey } : {}),
   };
-  const userAuth = config.auth;
-  if (userAuth) {
-    const authHook = async () => {
-      const newPayload = await userAuth(request.body, {
-        tool: tool.name,
-        method,
-        path: filledPath,
-        query,
-        ...(idempotencyKey ? { idempotencyKey } : {}),
-      });
-      if (!newPayload || typeof newPayload !== "object" ||
-          !Object.hasOwn(newPayload, "header") || !Object.hasOwn(newPayload, "payload")) {
-        throw new Error("Auth must return { header, payload }");
-      }
-      return { header: newPayload.header, payload: newPayload.payload };
-    };
-    const { header, payload } = await authHook();
-    request.headers = header;
-    request.body = payload;
-  }
-  if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
-  return transport(request);
+  const result = await transport(request, { reauth: authenticate, ...(signal ? { signal } : {}) });
+  // A transport that ignores the signal still resolves; its result must not reach a caller
+  // that gave up (a logged-out user, an unmounted wizard).
+  checkAborted(signal);
+  return result;
 }

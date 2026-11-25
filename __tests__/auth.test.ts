@@ -70,7 +70,7 @@ describe("request authentication", () => {
     expect(transport).toHaveBeenCalledWith({
       tool: "update_order", input: { order_id: "a/b", verbose: false, payload: { lines: [1, 2] } },
       method: "PATCH", path: "/orders/a%2Fb", query: { verbose: false }, body: serialized, headers,
-    });
+    }, { reauth: expect.any(Function) });
     expect(transport.mock.calls[0][0].headers).toBe(headers);
     expect(auth.mock.calls[0][0]).toEqual({ payload: { lines: [1, 2] } });
   });
@@ -106,6 +106,41 @@ describe("request authentication", () => {
     await executeTool("summarize", {});
     expect(auth.mock.calls[0][1]).toEqual({ tool: tool.name, method: "GET", path: "/api/customers", query: {}, idempotencyKey: "key-1" });
     expect(auth.mock.calls[1][1]).toEqual({ tool: "summarize", method: "", path: "", query: {} });
+  });
+
+  it("lets the transport re-run auth after a 401, on a payload the first run didn't touch", async () => {
+    const update: McpToolMeta = {
+      name: "save", description: "", _meta: { method: "POST", path: "/save" },
+      inputSchema: { type: "object", properties: { note: { type: "string", _in: "body" } } },
+    };
+    mockConfig([update]);
+    let token = "expired";
+    const auth = vi.fn<AuthProvider>((payload) => {
+      (payload as Record<string, unknown>).signedWith = token; // a signer that writes in place
+      return { header: { Authorization: `Bearer ${token}` }, payload };
+    });
+    const sent: ToolRequest[] = [];
+    await configureMcpCore({
+      auth,
+      transport: async (req, { reauth }) => {
+        sent.push(req);
+        if ((req.headers as Record<string, string>).Authorization === "Bearer expired") {
+          token = "fresh"; // the host's refresh
+          const retry = { ...req, ...(await reauth()) };
+          sent.push(retry);
+          return "saved";
+        }
+        return "unexpected";
+      },
+    });
+
+    expect(await executeTool("save", { note: "hi" })).toBe("saved");
+    expect(auth).toHaveBeenCalledTimes(2);
+    expect(auth.mock.calls[1][0]).toEqual({ note: "hi", signedWith: "fresh" });
+    expect(sent.map((r) => [r.headers, r.body])).toEqual([
+      [{ Authorization: "Bearer expired" }, { note: "hi", signedWith: "expired" }],
+      [{ Authorization: "Bearer fresh" }, { note: "hi", signedWith: "fresh" }],
+    ]);
   });
 
   it("awaits user authentication before invoking the transport", async () => {

@@ -24,8 +24,20 @@ export type ToolRequest = {
   idempotencyKey?: string;
 };
 
+/** What the transport gets besides the request. */
+export type TransportContext = {
+  /** Aborted when the caller gives up (unmount, logout, a newer search): pass it to your HTTP client. */
+  signal?: AbortSignal;
+  /**
+   * Runs `auth` again on a freshly built payload and returns the headers and body to resend,
+   * e.g. after refreshing an expired token on a 401: `transport({ ...req, ...(await reauth()) })`.
+   * Without `auth` it returns the original body.
+   */
+  reauth: () => Promise<Pick<ToolRequest, "headers" | "body">>;
+};
+
 /** The host app injects this so the core never imports an HTTP client. */
-export type Transport = (req: ToolRequest) => Promise<unknown>;
+export type Transport = (req: ToolRequest, context: TransportContext) => Promise<unknown>;
 
 /** Final headers and payload supplied by the host's authentication function. */
 export type AuthResult = {
@@ -39,7 +51,9 @@ export type AuthResult = {
  */
 export type AuthProvider = (
   payload: ToolRequest["body"],
-  request: Readonly<Pick<ToolRequest, "tool" | "method" | "path" | "query" | "idempotencyKey">>,
+  request: Readonly<
+    Pick<ToolRequest, "tool" | "method" | "path" | "query" | "idempotencyKey"> & { signal?: AbortSignal }
+  >,
 ) => AuthResult | Promise<AuthResult>;
 
 /**

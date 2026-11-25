@@ -45,6 +45,7 @@ export type {
   AuthProvider,
   AuthResult,
   Transport,
+  TransportContext,
   XSource,
   FormOption,
   OptionSource,

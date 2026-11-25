@@ -106,7 +106,7 @@ function formatLabel(label: string, row: Record<string, unknown>): string {
 export async function loadOptions(
   source: OptionSource,
   values: Record<string, unknown>,
-  { search = "", page = 1 }: { search?: string; page?: number } = {},
+  { search = "", page = 1, signal }: { search?: string; page?: number; signal?: AbortSignal } = {},
 ): Promise<{ options: FormOption[]; hasMore: boolean }> {
   // Options load as soon as a form renders, with no click. The FormSpec comes from the
   // LLM, so a prompt-injected spec must not be able to trigger a write this way.
@@ -128,7 +128,7 @@ export async function loadOptions(
     input[paging.param] = paging.style === "offset" ? (page - 1) * (size ?? 0) : page;
   }
 
-  const result = await executeTool(source.tool, input);
+  const result = await executeTool(source.tool, input, { signal });
   const found = source.list ? get(result, source.list) : extractList(result);
   // An explicit path that misses is a spec/backend mismatch; say so instead of showing nothing.
   if (source.list && !Array.isArray(found)) throw new Error(`${source.tool}: no list at "${source.list}"`);

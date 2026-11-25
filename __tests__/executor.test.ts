@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore, loadMcpTools, resultForModel } from "../core/config";
 import { executeTool } from "../core/executor";
-import type { McpToolMeta, ToolRequest } from "../core/types";
+import type { AuthProvider, McpToolMeta, ToolRequest, Transport } from "../core/types";
 
 const tool: McpToolMeta = {
   name: "update_order",
@@ -85,6 +85,27 @@ describe("executeTool", () => {
     expect(await loadMcpTools()).toEqual([]);
     up = true;
     expect(await loadMcpTools()).toEqual([tool]);
+  });
+
+  it("passes the abort signal on, and rejects once aborted even if the transport ignores it", async () => {
+    const auth = vi.fn<AuthProvider>((payload) => ({ header: {}, payload }));
+    let finish!: (value: unknown) => void;
+    const transport = vi.fn<Transport>(() => new Promise((resolve) => { finish = resolve; }));
+    await configureMcpCore({ tools: [tool], views: {}, flows: {}, auth, transport });
+
+    const before = new AbortController();
+    before.abort(new Error("logged out"));
+    await expect(executeTool("update_order", { order_id: "7" }, { signal: before.signal })).rejects.toThrow("logged out");
+    expect(transport).not.toHaveBeenCalled();
+
+    const during = new AbortController();
+    const call = executeTool("update_order", { order_id: "7" }, { signal: during.signal });
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+    expect(auth.mock.calls[0][1].signal).toBe(during.signal);
+    expect(transport.mock.calls[0][1].signal).toBe(during.signal);
+    during.abort(new Error("user switched"));
+    finish("late result for the old user");
+    await expect(call).rejects.toThrow("user switched");
   });
 
   it("treats a 200 without the config key as a failed load, not an empty config", async () => {
