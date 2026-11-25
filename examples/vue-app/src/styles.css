@@ -1,0 +1,265 @@
+:root {
+  --bg: #10141b;
+  --panel: #171d27;
+  --line: #26303e;
+  --text: #e6ebf2;
+  --muted: #8d9aab;
+  --accent: #4c9be8;
+  --ok: #3fb27f;
+  --err: #e2685e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.app {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px 20px 60px;
+}
+
+h1 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+
+h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 18px 0 6px;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+}
+
+.chat {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 14px;
+  margin-top: 16px;
+  display: grid;
+  gap: 12px;
+  min-height: 220px;
+}
+
+.msg > p {
+  margin: 0;
+}
+
+.msg.user > p {
+  color: var(--accent);
+}
+
+.msg.error > p,
+.error {
+  color: var(--err);
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #131922;
+  list-style: none;
+}
+
+.card header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.card footer {
+  margin-top: 6px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #22303f;
+  color: var(--muted);
+}
+
+.badge.shipped {
+  color: var(--ok);
+}
+
+.badge.open {
+  color: var(--accent);
+}
+
+.badge.refunded {
+  color: var(--err);
+}
+
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin: 0;
+}
+
+dt {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+dd {
+  margin: 0;
+}
+
+.lines {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.lines em {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.ok {
+  color: var(--ok);
+  font-size: 13px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grid p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.composer {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: #0d1218;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+
+input {
+  flex: 1;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: #23303f;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.chips button {
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
+
+.side {
+  margin-top: 26px;
+  border-top: 1px solid var(--line);
+}
+
+.side ul,
+.side ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+/* ── library-rendered pieces (ToolForm / WizardRunner) ─────────────────── */
+
+form,
+.wizard {
+  display: grid;
+  gap: 10px;
+}
+
+label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+label small {
+  color: var(--muted);
+}
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+legend {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+pre.json {
+  background: #0d1218;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 12.5px;
+  overflow: auto;
+}
