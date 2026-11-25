@@ -580,6 +580,44 @@ that client through `transport`. The original body is then used without adding h
 Obtaining and storing credentials, refreshing tokens when applicable, and retry policy
 remain under the host application's control.
 
+#### Expired tokens: retry with `reauth()`
+
+The headers and signature are computed once, before the transport runs, so a transport
+that retries a 401 must not resend `req` as it is: the token, timestamp or nonce is stale.
+The transport's second argument has `reauth()`, which runs `auth` again on a freshly built
+payload and returns the `{ headers, body }` to resend:
+
+```ts
+transport: async (req, { reauth, signal }) => {
+  try {
+    return await send(req, signal);
+  } catch (error) {
+    if (!isUnauthorized(error)) throw error;
+    await refreshToken();                       // your refresh; share one in-flight refresh
+    return send({ ...req, ...(await reauth()) }, signal);
+  }
+},
+```
+
+Pickers and auto-run steps call `auth` as soon as they render, so several calls can hit an
+expired token at once. Have them wait on one refresh promise rather than each starting
+their own. Without `auth`, `reauth()` returns the original body and no headers. If the
+transport doesn't retry, the error reaches the form or picker, and the user can retry
+there: each retry runs `auth` again and keeps the same idempotency key.
+
+#### Cancelling calls: `signal`
+
+Pass an `AbortSignal` to cancel a call: `executeTool(name, input, { signal })`. It reaches
+`auth` (as `request.signal`) and the transport (as `context.signal`), so pass it on to your
+HTTP client. Once the signal is aborted, `executeTool` rejects with its reason, even if the
+transport ignored it and resolved later. A late result can't land after a logout or user
+switch.
+
+The library cancels its own calls too: the option picker cancels a page that a newer
+search or parent change replaced, and `WizardRunner` cancels its calls when it unmounts.
+On logout or a user switch, unmount (or re-key) the runners and forms. For calls you make
+yourself, abort their controller.
+
 ### JavaScript runtimes and mobile apps
 
 The core uses no `window`, `document`, or browser storage APIs. A mobile JavaScript app
@@ -996,7 +1034,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `loadMcpTools()`, `loadMcpViews()`, `loadMcpFlows()`
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult` · `safeStringify(value)`
-- `executeTool(toolName, input)`
+- `executeTool(toolName, input, { idempotencyKey?, signal? })` — the transport gets `(request, { signal, reauth })`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
