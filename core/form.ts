@@ -7,7 +7,7 @@
 import { extractList, resolveRef } from "./display";
 import { isReadOnlyTool, loadMcpTools } from "./config";
 import { executeTool } from "./executor";
-import type { FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
+import type { FieldComponentProps, FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
 
 type ParamSchema = McpToolMeta["inputSchema"]["properties"][string];
 
@@ -27,8 +27,7 @@ function paramField(name: string, prop: ParamSchema, required: boolean): FormFie
     // Without the LLM to pick fields, assume rows carry `id`; set `label` in x-source
     // (a field or "{a} · {b}" template) to show something readable.
     const value = xs.value ?? "id";
-    // ponytail: x-source has no paging keys, so only the first page loads; add them when a list outgrows it.
-    field.source = { tool: xs.tool, value, label: xs.label ?? value, search: xs.search, params: xs.params };
+    field.source = { tool: xs.tool, value, label: xs.label ?? value, search: xs.search, params: xs.params, list: xs.list, paging: xs.paging };
   } else if (Array.isArray(choices) && choices.length > 0) {
     field.type = isArray ? "multiselect" : "select";
     field.options = enumOptions(choices);
@@ -86,6 +85,25 @@ export function dependsOn(field: FormFieldSpec): string[] {
 /** Fields this field still waits on; empty means its options can be loaded. */
 export function missingDeps(field: FormFieldSpec, values: Record<string, unknown>): string[] {
   return dependsOn(field).filter((d) => values[d] == null || values[d] === "");
+}
+
+/** What a host field component gets for `field`; both adapters render custom fields with it. */
+export function fieldComponentProps(
+  field: FormFieldSpec,
+  values: Record<string, unknown>,
+  onChange: (value: unknown) => void,
+): FieldComponentProps {
+  const source = field.source;
+  return {
+    field,
+    value: values[field.name],
+    values,
+    onChange,
+    missing: missingDeps(field, values),
+    canSearch: source ? !!source.search : true,
+    canPage: !!source?.paging,
+    ...(source ? { load: (opts?: Parameters<typeof loadOptions>[2]) => loadOptions(source, values, opts) } : {}),
+  };
 }
 
 /** Read a dotted path ("customer.name") from a value; undefined if any step is missing. */

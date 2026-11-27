@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, reactive, resolveComponent, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, resolveComponent, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
 import type { FormSpec, McpToolMeta, ToolRequest } from "../core/types";
-import { McpView, ToolForm, WizardRunner } from "../vue";
+import { configureMcpVue, McpView, ToolForm, WizardRunner } from "../vue";
+import type { FieldComponentProps } from "../core/types";
 
 let app: App | undefined;
 let container: HTMLDivElement;
@@ -165,3 +166,32 @@ describe("McpView plugin", () => {
     expect(text()).toBe("custom order view");
   });
 });
+
+describe("Vue field registry", () => {
+  it("renders a registered component for its field type, with the source's capabilities", async () => {
+    await setup(() => [{ id: "x" }]);
+    const seen: FieldComponentProps[] = [];
+    const MyMultiSelect = defineComponent({
+      props: ["field", "value", "values", "onChange", "missing", "canSearch", "canPage", "load"],
+      setup(props) {
+        seen.push(props as FieldComponentProps);
+        return () => h("button", { type: "button", onClick: () => props.onChange(["x"]) }, "pick");
+      },
+    });
+    configureMcpVue({ fields: { multiselect: MyMultiSelect } });
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "get_order", fields: [
+      { name: "picks", type: "multiselect", source: { tool: "get_order", value: "id", label: "id", search: "order_id" } },
+    ] };
+    try {
+      mount(() => h(ToolForm, { spec, onSubmit }));
+      expect(seen[0]).toMatchObject({ canSearch: true, canPage: false, missing: [] });
+      await click(button("pick"));
+      await submit();
+      expect(onSubmit).toHaveBeenCalledWith({ picks: ["x"] }, { idempotencyKey: expect.any(String) });
+    } finally {
+      configureMcpVue({});
+    }
+  });
+});
+

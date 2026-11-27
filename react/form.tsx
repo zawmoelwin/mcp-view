@@ -1,11 +1,12 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { Fragment, useRef, useState, type FormEvent } from "react";
 import { getMcpToolByName, isReadOnlyTool } from "../core/config";
-import { dependsOn } from "../core/form";
+import { dependsOn, fieldComponentProps } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
 import { OptionPicker } from "./form/option-picker";
+import { resolveField } from "./registry";
 
 type Values = Record<string, unknown>;
 
@@ -130,13 +131,16 @@ function Form({
     <form onSubmit={submit} aria-busy={status.pending}>
       {spec.fields.map((field) => {
         const props = { field, value: values[field.name], onChange: (value: unknown) => setField(field.name, value) };
+        const Custom = resolveField(field.type);
         return (
           <fieldset key={field.name} title={field.description} disabled={locked}>
             <legend>
               {field.label ?? field.name}
               {field.required && " *"}
             </legend>
-            {field.type === "select" || field.type === "multiselect" ? (
+            {Custom ? (
+              <Custom {...fieldComponentProps(field, values, props.onChange)} />
+            ) : field.type === "select" || field.type === "multiselect" ? (
               <OptionPicker {...props} values={values} />
             ) : field.type === "json" ? (
               <JsonInput {...props} />

@@ -96,16 +96,18 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
         <summary aria-disabled={missing.length > 0}>{summary}</summary>
         {missing.length === 0 && (
           <div>
-            <input
-              type="search"
-              placeholder="Search…"
-              aria-label={`Search ${field.label ?? field.name}`}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setShown(PAGE_SIZE);
-              }}
-            />
+            {(!source || source.search) && (
+              <input
+                type="search"
+                placeholder="Search…"
+                aria-label={`Search ${field.label ?? field.name}`}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setShown(PAGE_SIZE);
+                }}
+              />
+            )}
             <ul>
               {visible.map((option, index) => (
                 <li key={index}>

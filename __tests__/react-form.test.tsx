@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configureMcpCore } from "../core/config";
 import type { FormSpec, ToolRequest, Transport } from "../core/types";
 import { ToolForm } from "../react/form";
+import { configureMcpReact } from "../react/registry";
+import type { FieldComponentProps } from "../core/types";
 
 const KEY = { idempotencyKey: expect.any(String) };
 
@@ -343,5 +345,40 @@ describe("ToolForm", () => {
     expect(transport.mock.calls[1][0].query).toEqual({ parent: "B", page: 1 });
     await act(async () => finish([{ id: "new", name: "B-only" }]));
     expect(container.textContent).toContain("B-only");
+  });
+
+  it("hides the search box when the source tool can't search", async () => {
+    await configure(async () => [{ id: "a" }]);
+    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "select", source: { tool: "list", value: "id", label: "id" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(container.querySelector('input[type="search"]')).toBeNull();
+    expect(container.textContent).toContain("a");
+  });
+
+  it("renders a registered component for its field type, with the source's capabilities", async () => {
+    await configure(async () => [{ id: "x" }, { id: "y" }]);
+    const seen: FieldComponentProps[] = [];
+    function MyMultiSelect(props: FieldComponentProps) {
+      seen.push(props);
+      return <button type="button" onClick={() => props.onChange(["x", "y"])}>pick both</button>;
+    }
+    configureMcpReact({ fields: { multiselect: MyMultiSelect } });
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "picks", type: "multiselect", source: { tool: "list", value: "id", label: "id", search: "q", paging: { param: "page" } } },
+      { name: "note", type: "text" },
+    ] };
+    try {
+      await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
+      expect(seen[0]).toMatchObject({ canSearch: true, canPage: true, missing: [] });
+      expect((await seen[0].load!({ page: 1 })).options).toEqual([{ value: "x", label: "x" }, { value: "y", label: "y" }]);
+      expect(container.querySelectorAll('input[aria-label="note"]')).toHaveLength(1); // unlisted type: built-in
+      await click([...container.querySelectorAll("button")].find((b) => b.textContent === "pick both")!);
+      await submit();
+      expect(onSubmit).toHaveBeenCalledWith({ picks: ["x", "y"] }, KEY);
+    } finally {
+      configureMcpReact({});
+    }
   });
 });

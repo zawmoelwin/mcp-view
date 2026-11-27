@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
 import { buildWizard } from "../core/dispatch";
-import { dependsOn, loadOptions, missingDeps, schemaToFormSpec, sortByDependency } from "../core/form";
+import { dependsOn, fieldComponentProps, loadOptions, missingDeps, schemaToFormSpec, sortByDependency } from "../core/form";
 import { currentStep } from "../core/wizard";
 import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
 
@@ -122,9 +122,9 @@ describe("schemaToFormSpec", () => {
     expect(spec.tool).toBe("update_order");
     expect(spec.fields).toEqual([
       { name: "order_id", label: "Order", type: "select", required: true,
-        source: { tool: "list_orders", value: "id", label: "order_number", search: "q", params: undefined } },
+        source: { tool: "list_orders", value: "id", label: "order_number", search: "q", params: undefined, list: undefined, paging: undefined } },
       { name: "line_ids", type: "multiselect", required: false,
-        source: { tool: "get_order_lines", value: "line_id", label: "line_id", search: undefined, params: { order_id: "$.order_id" } } },
+        source: { tool: "get_order_lines", value: "line_id", label: "line_id", search: undefined, params: { order_id: "$.order_id" }, list: undefined, paging: undefined } },
       { name: "status", type: "select", required: true, default: "open",
         options: [{ value: "open", label: "open" }, { value: "held", label: "held" }] },
       { name: "tags", type: "multiselect", required: false, options: [{ value: "a", label: "a" }, { value: "b", label: "b" }] },
@@ -146,5 +146,35 @@ describe("sortByDependency", () => {
     });
     const fields = [pick("line_ids", "order_id"), { name: "note", type: "text" as const }, pick("order_id", "customer_id"), pick("customer_id"), pick("a", "b"), pick("b", "a")];
     expect(sortByDependency(fields).map((f) => f.name)).toEqual(["customer_id", "order_id", "line_ids", "note", "b", "a"]);
+  });
+});
+
+describe("x-source capabilities", () => {
+  it("carries search, list and paging from x-source to the field and its loader", async () => {
+    const calls = await setup(() => ({ data: { rows: [{ id: 1, name: "Acme" }, { id: 2, name: "Bolt" }] } }));
+    const [field] = schemaToFormSpec({
+      name: "tag_customers",
+      description: "",
+      inputSchema: { type: "object", properties: { customer_ids: { type: "array", items: { type: "integer" },
+        "x-source": { tool: "list_customers", label: "name", search: "q", list: "data.rows",
+          paging: { param: "page", sizeParam: "limit", size: 2 } } } } },
+    }).fields;
+    expect(field.type).toBe("multiselect");
+
+    const props = fieldComponentProps(field, {}, () => {});
+    expect(props).toMatchObject({ canSearch: true, canPage: true, missing: [] });
+    expect(await props.load!({ search: "ac", page: 2 })).toEqual({
+      options: [{ value: 1, label: "Acme" }, { value: 2, label: "Bolt" }],
+      hasMore: true,
+    });
+    expect(calls[0].query).toEqual({ q: "ac", page: 2, limit: 2 });
+  });
+
+  it("reports a source that can't search or page, and inline options as locally searchable", () => {
+    const plain = fieldComponentProps({ name: "c", type: "select", source: { tool: "list_customers", value: "id", label: "id" } }, {}, () => {});
+    expect(plain).toMatchObject({ canSearch: false, canPage: false });
+    const inline = fieldComponentProps({ name: "s", type: "select", options: [{ value: 1, label: "one" }] }, {}, () => {});
+    expect(inline).toMatchObject({ canSearch: true, canPage: false });
+    expect(inline.load).toBeUndefined();
   });
 });

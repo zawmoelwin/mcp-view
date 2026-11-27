@@ -169,7 +169,8 @@ normal types, constraints, and required flags alongside it. For an array of IDs,
       "tool": "list_customers",
       "value": "id",
       "label": "name",
-      "search": "q"
+      "search": "q",
+      "paging": { "param": "page", "sizeParam": "limit", "size": 50 }
     }
   },
   "line_ids": {
@@ -210,9 +211,14 @@ with consistent types, and only the row fields the picker needs.
 Support server-side search and bounded page sizes for large lists. Use a stable sort
 with a unique tie-breaker, 1-based pages or an offset, and an empty list after the last
 page. The current client infers more pages from the number of rows; it does not read
-`total`, `has_more`, or cursor tokens. In the LLM-built form, put paging configuration
-under `source.paging` (for example, `{ "param": "page", "sizeParam": "limit", "size": 50 }`);
-the current `x-source` type has no paging field.
+`total`, `has_more`, or cursor tokens. Declare what the source tool can do in `x-source`
+(the same keys work in an LLM-built form's `source`):
+
+| `x-source` key | Picker |
+|---|---|
+| `search: "q"` | A search box that calls the tool with `q=<text>`; without it, no search box |
+| `paging: { "param": "page", "sizeParam": "limit", "size": 50 }` | "Load more" for the next page; without it, one request |
+| `list: "data.customers"` | Where the rows are, when not the response itself or under `items`/`data`/`results`/`rows` |
 
 **3. Preserve the metadata during tool generation.** Resolve schema references before
 copying each input property, retain `x-source`, enums, array item types, and required
@@ -805,7 +811,7 @@ result as a `form` intent:
 
 **Inline `options` vs `source`:** inline options are searched and paged in the browser.
 Use `source` when the list is too long to inline or depends on another field: the UI calls
-the tool with the search text and page, and re-fetches when a `$.field` in `params`
+the tool with the search text (only if `search` is set) and page (only if `paging` is set), and re-fetches when a `$.field` in `params`
 changes (clearing the stale choice). `value` and `label` accept dotted paths
 (`"customer.id"`), and `label` can be a template like `"{sku} · {customer.name}"`. If the
 rows aren't the response itself or under `items`/`data`/`results`/`rows`, set `list` to
@@ -860,6 +866,38 @@ the form stays disabled until it finishes. Controls are re-enabled afterward; re
 or thrown errors appear in the form, preserving the entered values for a retry.
 It uses the shared core submission controller described below.
 
+#### Your own field components
+
+`ToolForm` (and so `WizardRunner`) draws each field with a built-in input. To use your
+design system's components instead, register them by field type; unlisted types keep the
+built-in ones:
+
+```ts
+configureMcpReact({ viewModules, fields: { multiselect: MyMultiSelect, select: MySelect } });
+// Vue: app.use(McpView, { viewModules, fields: { multiselect: MyMultiSelect } })
+```
+
+Each gets `FieldComponentProps`. The capability flags come from the field's `source`
+(from `x-source` or the LLM), so a component doesn't need to know the tool:
+
+| Prop | |
+|---|---|
+| `field`, `value`, `onChange(value)` | The field spec, its value, and how to set it |
+| `values` | The whole form, for sources that depend on other fields |
+| `missing` | Fields this one's source needs that are still empty; ask for those first |
+| `canSearch` | The source tool searches (inline options can always be filtered locally) |
+| `canPage` | The source tool pages: keep calling `load` while `hasMore` |
+| `load({ search?, page?, signal? })` | Fields with a source: one page of `{ options, hasMore }` |
+
+```tsx
+function MyMultiSelect({ field, value, onChange, load, canSearch, canPage, missing }: FieldComponentProps) {
+  // e.g. <Combobox multiple searchable={canSearch} onScrollEnd={canPage ? nextPage : undefined} ... />
+}
+```
+
+`load` only calls read-only tools, and changing a field still clears the fields that
+depend on it. Pass `signal` and abort it when a newer search replaces a request.
+
 #### Without the LLM: `schemaToFormSpec(tool)`
 
 For a plain `{ tool_name }` call, build the form from the tool's `inputSchema` instead:
@@ -877,7 +915,7 @@ its options from the source tool, `enum` (or `items.enum`) → inline options, `
 `text`. `required`, `title` (label), `description` and `default` are carried over. With no
 LLM to pick the row fields, `x-source.value` defaults to `"id"` and `label` to the value
 field, so set `label` (a field or a `"{code} · {name}"` template) for readable choices.
-`x-source` has no paging keys, so only the source's first page loads. Fields come in
+`x-source.search`, `paging` and `list` are carried over as they are. Fields come in
 dependency order: a field whose `x-source.params` reads `$.order_id` is placed after
 `order_id`, so the user picks the order before its lines (`sortByDependency(fields)` does
 this for any field list). Drop params you don't want shown (e.g. `cursor`, `limit`) by
@@ -1057,7 +1095,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
@@ -1068,7 +1106,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 `groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.
 
 **`react/`** (adapter)
-- `configureMcpReact(cfg)`
+- `configureMcpReact(cfg)` — `cfg.fields` registers form field components by field type
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
 - `<ToolForm spec initial? submitLabel? confirmWrites? allowResubmit? onSubmit />` — renders an LLM-built `FormSpec`
 - `<WizardRunner intent onDone? />` — runs a flow, procedure, form or single tool in place: forms where input is needed, views for results
@@ -1077,7 +1115,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 
 **`vue/`** (adapter)
 - `McpView` plugin — `app.use(McpView, cfg?)` registers `<McpToolForm>` / `<McpWizardRunner>` globally; `cfg` is passed to `configureMcpVue`
-- `configureMcpVue(cfg)`, `getToolDisplay(toolName, result)`, `getViewByName(name)`
+- `configureMcpVue(cfg)` (`cfg.fields` as in React), `getToolDisplay(toolName, result)`, `getViewByName(name)`
 - `ToolForm`, `WizardRunner` — same props as React's; `onSubmit` / `onDone` can be bound as `@submit` / `@done`
 - `useSubmission(action)` → `{ state, run }` — reactive pending/error state for host-owned forms
 

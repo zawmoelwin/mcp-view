@@ -103,16 +103,17 @@ export const OptionPicker = defineComponent({
           h("summary", { "aria-disabled": missing.value.length > 0 }, summary),
           missing.value.length === 0 &&
             h("div", [
-              h("input", {
-                type: "search",
-                placeholder: "Search…",
-                "aria-label": `Search ${name}`,
-                value: search.value,
-                onInput: (event: Event) => {
-                  search.value = (event.target as HTMLInputElement).value;
-                  shown.value = PAGE_SIZE;
-                },
-              }),
+              (!source || source.search) &&
+                h("input", {
+                  type: "search",
+                  placeholder: "Search…",
+                  "aria-label": `Search ${name}`,
+                  value: search.value,
+                  onInput: (event: Event) => {
+                    search.value = (event.target as HTMLInputElement).value;
+                    shown.value = PAGE_SIZE;
+                  },
+                }),
               h(
                 "ul",
                 visible.map((option, index) =>

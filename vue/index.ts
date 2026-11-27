@@ -4,7 +4,7 @@
  * (pure reducer); WizardRunner renders it, or drive it yourself.
  */
 export { configureMcpVue } from "./registry";
-export type { VueViewConfig } from "./registry";
+export type { VueViewConfig, FieldComponent } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
 export { useSubmission } from "./submission";
 export { ToolForm } from "./form";

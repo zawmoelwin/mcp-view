@@ -4,7 +4,7 @@
  * (pure reducer); WizardRunner renders it, or drive it yourself.
  */
 export { configureMcpReact } from "./registry";
-export type { ReactViewConfig } from "./registry";
+export type { ReactViewConfig, FieldComponent } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
 export { ToolForm } from "./form";
 export type { ToolFormProps } from "./form";

@@ -67,10 +67,14 @@ export type XSource = {
   value?: string;
   /** field shown to the user */
   label?: string;
-  /** param on `tool` used for type-ahead filtering */
+  /** param on `tool` used for type-ahead filtering; omit if `tool` can't search */
   search?: string;
   /** inputs for `tool`; "$.field" refers to another field in the same form */
   params?: Record<string, unknown>;
+  /** dotted path to the rows in the response, as in OptionSource */
+  list?: string;
+  /** how `tool` pages, as in OptionSource; omit if it returns everything at once */
+  paging?: OptionSource["paging"];
 };
 
 /** One MCP tool definition (from the backend OpenAPI generator). */
@@ -174,6 +178,26 @@ export type FormFieldSpec = {
   options?: FormOption[];
   /** select/multiselect: fetch choices instead (use for long or dependent lists) */
   source?: OptionSource;
+};
+
+/**
+ * Props a host field component gets. Register one per field type in the adapter's
+ * `fields` config, e.g. your design system's combobox for "multiselect".
+ */
+export type FieldComponentProps = {
+  field: FormFieldSpec;
+  value: unknown;
+  /** the whole form's values, for fields whose source depends on others */
+  values: Record<string, unknown>;
+  onChange: (value: unknown) => void;
+  /** fields this one's source reads that are still empty: ask for them before loading */
+  missing: string[];
+  /** the source tool filters by search text; inline options can always be filtered locally */
+  canSearch: boolean;
+  /** the source tool pages: ask for more while `hasMore` */
+  canPage: boolean;
+  /** fields with a source: fetch one page of options (only from read-only tools) */
+  load?: (opts?: { search?: string; page?: number; signal?: AbortSignal }) => Promise<{ options: FormOption[]; hasMore: boolean }>;
 };
 
 /** A form the LLM builds for one tool call, after reading x-source data. */
