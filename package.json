@@ -1,7 +1,7 @@
 {
   "name": "@zawmoelwin/mcp-view",
   "version": "0.1.0",
-  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React adapter.",
+  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React and Vue adapters.",
   "keywords": [
     "mcp",
     "model-context-protocol",

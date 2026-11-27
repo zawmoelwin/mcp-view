@@ -6,9 +6,9 @@ framework loads the right view, runs the call, and renders the result.
 
 - **Agnostic core** (`core/`) — pure TypeScript, zero React/Vue. Config, tool execution,
   view-key resolution, and the wizard state machine.
-- **UI adapter** (`react/`) — the only framework-specific layer. Maps component names to
-  React components and renders. The Vue adapter resolves views and supplies a submission
-  composable for host-owned forms; both reuse `core/`.
+- **UI adapters** (`react/`, `vue/`) — the only framework-specific layer. Each maps component
+  names to its framework's components and ships the same `ToolForm` and `WizardRunner`;
+  both reuse `core/`.
 
 ```
 core/       types · config · executor · wizard · dispatch · display   (pure)
@@ -460,6 +460,17 @@ configureMcpReact({
 });
 ```
 
+In Vue, the `McpView` plugin registers the views the same way and makes `<McpToolForm>`
+and `<McpWizardRunner>` available in every template (or import `ToolForm`/`WizardRunner`):
+
+```ts
+import { McpView } from "@zawmoelwin/mcp-view/vue";
+
+createApp(App)
+  .use(McpView, { viewModules: import.meta.glob("./mcp-views/*.vue", { eager: true }) })
+  .mount("#app");
+```
+
 `configureMcpCore` resolves with `{ failed }`, the config URLs that couldn't be loaded.
 It never rejects, so calling it without `await` is safe. A failed file serves empty data
 (no tools, views or flows) and is retried on the next load, so show the user an error
@@ -906,6 +917,14 @@ the intent stay editable. A procedure that writes before its last step is refuse
 error in place of the wizard. `onDone` fires once, when the last step completes. The runner
 has no cancel button or chrome; render those around it.
 
+In Vue, the same component takes the same props; `onDone` and `onSubmit` also work as
+`@done` and `@submit`:
+
+```vue
+<McpWizardRunner :key="block.id" :intent="{ tool_name: block.name, params: block.input }"
+  @done="(state) => sendToolResult(block.id, resultForModel(state.context))" />
+```
+
 To drive the steps yourself, or in another framework, use the core directly:
 
 ### Run a tool / flow from an LLM intent
@@ -1057,7 +1076,9 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 
 **`vue/`** (adapter)
+- `McpView` plugin — `app.use(McpView, cfg?)` registers `<McpToolForm>` / `<McpWizardRunner>` globally; `cfg` is passed to `configureMcpVue`
 - `configureMcpVue(cfg)`, `getToolDisplay(toolName, result)`, `getViewByName(name)`
+- `ToolForm`, `WizardRunner` — same props as React's; `onSubmit` / `onDone` can be bound as `@submit` / `@done`
 - `useSubmission(action)` → `{ state, run }` — reactive pending/error state for host-owned forms
 
 ---

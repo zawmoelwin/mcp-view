@@ -55,11 +55,3 @@ see the method, path, query and body it chose.
 `node:http`, configures the core, then walks sections 0–11 printing `getFlowsAsTools`,
 `resolveView`, `schemaToFormSpec`, each wizard step, the requests, and the guard rails.
 Useful when a change lands in `core/` and you want the runtime behaviour, not just the tests.
-
-## What the Vue app has that React does not
-
-`vue-app/src/components/{ToolForm,OptionPicker,SelectStep,FieldInput,WizardRunner}.vue` are a
-hand-written port of the React adapter's renderers: the Vue adapter exports view resolution
-and `useSubmission`, but no form, picker, input, or wizard renderer. They are ports of the
-React originals rather than a parallel design, so the two apps differ only in the adapter
-layer.

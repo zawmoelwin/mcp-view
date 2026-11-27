@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Vue mirror of react-app/src/App.tsx. Chat is the only UI; forms and wizards come from
-// ./components — the Vue adapter ships neither, so the app has its own copies.
+// the Vue adapter's <McpToolForm> and <McpWizardRunner>, registered by McpView in main.ts.
 import { computed, onMounted, ref } from "vue";
 import {
   executeTool,
@@ -18,8 +18,6 @@ import { getToolDisplay } from "@zawmoelwin/mcp-view/vue";
 import { CHIPS, interpret } from "./llm";
 import type { Intent, Turn } from "./llm";
 import { callLog, mcpSetup } from "./mcp";
-import ToolForm from "./components/ToolForm.vue";
-import WizardRunner from "./components/WizardRunner.vue";
 
 let seq = 0;
 const uid = () => `m${++seq}`;
@@ -159,8 +157,7 @@ const onWizardDone = (_intent: McpIntent) => (state: WizardState) =>
     <h1>mcp-view harness — Vue chat</h1>
     <p class="muted">
       Chat is the only UI. Tool results, forms and wizards are rendered from the JSON the library
-      loads; the result views come from the Vue adapter, but <code>ToolForm</code> and
-      <code>WizardRunner</code> are local components because the Vue adapter does not ship them.
+      loads, with the Vue adapter's <code>ToolForm</code> and <code>WizardRunner</code>.
     </p>
     <p v-for="(notice, index) in notices" :key="index" role="alert">{{ notice }}</p>
 
@@ -180,7 +177,7 @@ const onWizardDone = (_intent: McpIntent) => (state: WizardState) =>
           :result="row.result"
           :config="row.view.config"
         />
-        <ToolForm
+        <McpToolForm
           v-else-if="row.kind === 'form' && ready"
           :spec="row.spec"
           :initial="row.params"
@@ -194,7 +191,7 @@ const onWizardDone = (_intent: McpIntent) => (state: WizardState) =>
               )
           "
         />
-        <WizardRunner
+        <McpWizardRunner
           v-else-if="row.kind === 'wizard' && ready"
           :intent="row.intent"
           :on-done="onWizardDone(row.intent)"

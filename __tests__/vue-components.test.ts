@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, reactive, resolveComponent, type App } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { configureMcpCore } from "../core/config";
+import type { FormSpec, McpToolMeta, ToolRequest } from "../core/types";
+import { McpView, ToolForm, WizardRunner } from "../vue";
+
+let app: App | undefined;
+let container: HTMLDivElement;
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  container?.remove();
+});
+
+function mount(render: () => ReturnType<typeof h>) {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  app = createApp({ render });
+  app.mount(container);
+}
+
+const settle = () => vi.waitFor(() => new Promise((resolve) => setTimeout(resolve)));
+const text = () => container.textContent ?? "";
+const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+async function click(element: Element) {
+  (element as HTMLElement).click();
+  await settle();
+}
+async function type(input: HTMLInputElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
+const submit = async () => {
+  container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await settle();
+};
+
+const tool = (name: string, method: string, params: string[], required: string[] = []): McpToolMeta => ({
+  name,
+  description: name,
+  inputSchema: {
+    type: "object",
+    properties: Object.fromEntries(params.map((p) => [p, { type: p.endsWith("_id") ? "integer" : "string" }])),
+    required,
+  },
+  _meta: { method, path: `/${name}` },
+});
+
+async function setup(respond: (req: ToolRequest) => unknown) {
+  const calls: ToolRequest[] = [];
+  await configureMcpCore({
+    tools: [
+      tool("get_order", "GET", ["order_id"], ["order_id"]),
+      tool("update_carrier", "POST", ["order_id", "carrier"], ["order_id", "carrier"]),
+    ],
+    views: {},
+    flows: {},
+    transport: async (req) => (calls.push(req), respond(req)),
+  });
+  return calls;
+}
+
+describe("Vue ToolForm", () => {
+  const spec: FormSpec = { tool: "update_carrier", fields: [{ name: "carrier", type: "text", required: true }] };
+
+  it("confirms a write, shows unseen values, then locks after success", async () => {
+    await setup(() => null);
+    const onSubmit = vi.fn();
+    mount(() => h(ToolForm, { spec, initial: { order_id: 7 }, onSubmit }));
+    expect([...container.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["order_id"]);
+
+    await submit();
+    expect(text()).toContain("Required: carrier");
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await submit();
+    expect(text()).toContain("This can change data");
+    expect(onSubmit).not.toHaveBeenCalled();
+    await click(button("Confirm"));
+    expect(onSubmit).toHaveBeenCalledWith({ order_id: 7, carrier: "UPS" }, { idempotencyKey: expect.any(String) });
+    expect(text()).toContain("Submitted");
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps blocking submits when the prefill changes mid-submit", async () => {
+    await setup(() => null);
+    let finish!: () => void;
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const props = reactive({ initial: { carrier: "UPS" } as Record<string, unknown> });
+    mount(() => h(ToolForm, { spec, initial: props.initial, confirmWrites: false, onSubmit }));
+    await submit();
+    props.initial = { carrier: "DHL" }; // remounts the inner form
+    await nextTick();
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    finish();
+  });
+});
+
+describe("Vue WizardRunner", () => {
+  it("auto-runs the complete read, picks a row, then asks only for the unwired input", async () => {
+    const calls = await setup((req) =>
+      req.tool === "get_order" ? { id: 7, lines: [{ id: 1, sku: "SKU-1" }, { id: 2, sku: "SKU-2" }] } : { ok: true },
+    );
+    const onDone = vi.fn();
+    const intent = { procedure: [
+      { id: "order", tool: "get_order", kind: "tool" as const },
+      { id: "line", tool: "get_order", kind: "select" as const, from: "$.order.result.lines" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ], params: { order_id: 7 } };
+    mount(() => h(WizardRunner, { intent, onDone }));
+    await settle();
+
+    expect(calls.map((c) => c.path)).toEqual(["/get_order"]);
+    expect(text()).toContain("SKU-1");
+    await click(container.querySelectorAll('input[type="radio"]')[1]);
+    await click(button("Next"));
+
+    expect([...container.querySelectorAll("legend")].map((l) => l.textContent)).toEqual(["carrier *", "Also sent"]);
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await click(button("Submit"));
+    await click(button("Confirm"));
+
+    expect(calls[1]).toMatchObject({ path: "/update_carrier", input: { order_id: 7, carrier: "UPS" } });
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels its in-flight call on unmount", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    await configureMcpCore({
+      tools: [tool("get_order", "GET", ["order_id"], ["order_id"])], views: {}, flows: {},
+      transport: (_req, context) => (signals.push(context.signal), new Promise(() => {})),
+    });
+    mount(() => h(WizardRunner, { intent: { tool_name: "get_order", params: { order_id: 7 } } }));
+    await settle();
+    expect(signals).toHaveLength(1);
+    app!.unmount();
+    app = undefined;
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it("refuses a procedure that writes before its last step", async () => {
+    await setup(() => null);
+    mount(() => h(WizardRunner, { intent: { procedure: [{ tool: "update_carrier" }, { tool: "get_order" }] } }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("can change data");
+  });
+});
+
+describe("McpView plugin", () => {
+  it("registers the components globally and configures the views", async () => {
+    await setup(() => ({ id: 7 }));
+    const OrderView = { props: ["result"], render: () => h("p", "custom order view") };
+    const intent = { procedure: [{ tool: "get_order", view: "OrderView" }], params: { order_id: 7 } };
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp({ render: () => h(resolveComponent("McpWizardRunner"), { intent }) });
+    app.use(McpView, { components: { OrderView } });
+    expect(app.component("McpToolForm")).toBe(ToolForm);
+    app.mount(container);
+    await settle();
+    expect(text()).toBe("custom order view");
+  });
+});
