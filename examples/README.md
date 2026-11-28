@@ -1,57 +1,88 @@
 # Examples
 
-Two chat apps that render MCP tools through this library, against the same fake backend:
-`react-app` uses the React adapter, `vue-app` uses the Vue adapter. Same fixture configs,
-same fake transport, same chat shell — so anything that differs is the adapter's doing.
-
-```
-examples/
-  fixtures/          the three JSON configs (copied into each app's public/ dir)
-  react-app/         Vite + React demo
-  vue-app/           Vite + Vue demo
-  scripts/drive.mjs  browserless driver: runs the same calls and prints what the library produced
-```
-
-## Setup
-
-The core reads `dist/`, so build the library first. `package.json` links it with
-`"@zawmoelwin/mcp-view": "file:.."`.
+The same chat app twice, once on the React adapter and once on the Vue adapter, over one
+fake backend. Each tool call in the chat is rendered by `WizardRunner`: a read shows its
+view, a write shows a form, and a flow or procedure runs step by step.
 
 ```bash
-npm install && npm run build      # repo root: build dist/
-cd examples && npm install        # links the workspace, adds vite/react/vue
+cd examples && npm install
+npm run dev:react            # http://localhost:5199
+npm run dev:vue              # http://localhost:5200
+CLAUDE=1 npm run dev:react   # chat with Claude instead of the regex stand-in
 ```
 
-## Run
+Node 22.18 or later. The dev servers read the library from its source (`../core`,
+`../react`, `../vue`), so library edits show up without a build. `npm run typecheck` and
+`npm run drive` use the built library: run `npm run build` in the repo root first.
 
-```bash
-npm run dev:react   # http://localhost:5199
-npm run dev:vue     # http://localhost:5200
-npm run typecheck   # tsc for the React app, vue-tsc for the Vue app
-npm run build       # production builds for both
-npm run drive       # no browser, no framework: sections 0–11 below
-```
+## What the app is made of
 
-Both apps advertise a `CHIPS` row above the chat. Each chip sends a fixed message plus the
-`McpIntent` a model would produce for it, so clicking one drives one path:
+The library needs three things from you, and the example has nothing else:
 
-| Chip | Intent | What the library produces |
+| You write | Here | What it is |
 | --- | --- | --- |
-| Order 123 | `{ tool_name, params }` | `resolveView` → the registered `OrderDetailToolView` |
-| Search orders | `{ tool_name, params }` | `display: "card-grid"`, matched by `when: "array"` |
-| Nothing found | `{ tool_name, params }` | `display: "empty"`, matched by `when: "empty"` |
-| Refund order 123 | `{ tool_name, params }` on a write | `schemaToFormSpec` → form, with `list_refund_reasons` as the select's `x-source` |
-| Change a carrier | `{ tool_name: "update_order_carrier" }` | 5-step flow: form → pick line → auto-run quote → pick carrier → write |
-| Search then update | `{ procedure: [ … ] }` | a 2-step flow built from the steps |
+| Setup | `shared/mcp.ts` | `configureMcpCore` with the three JSON files and a transport |
+| Views | `*/src/mcp-views/` | One component per display; the file name is the name `mcp-views.json` uses |
+| Tool calls | `*/src/App.*` | `<WizardRunner intent={…} onDone={…} />` for each one |
 
-`fixtures/mcp-flows.json` holds the authored flows; `configureMcpCore` is called once at
-module load in `src/mcp.ts` with the three config paths and a fake `transport`. Every
-request the library builds is appended to `callLog` and rendered in the sidebar, so you can
-see the method, path, query and body it chose.
+Optional: `*/src/fields/TagPicker.*` is a custom multiselect, registered in `main.*`
+with `fields: { multiselect: TagPicker }`. Every multiselect in every form uses it.
+
+The rest is the demo: `shared/backend.ts` is the fake backend (the transport the apps and
+the driver share), `shared/chat.ts` is the chat (chips, the regex stand-in, the Claude
+loop), and `fixtures/` holds the three JSON files, served as both apps' public dir.
+
+## Try it
+
+Each chip sends a fixed intent, so every feature can be tried without a model:
+
+| Chip | Intent | What happens |
+| --- | --- | --- |
+| read → view | `get_order` | The read runs at once; `mcp-views.json` picks `OrderDetailToolView` |
+| read → list | `search_orders` | `when: "array"` picks the `card-grid` display |
+| no results | `search_orders` | `when: "empty"` picks the `empty` display |
+| write → form | `create_order_refund` | A form built from the schema; `reason` is a picker over `list_refund_reasons`; Submit asks to confirm |
+| pickers: business → customer → orders | `send_customer_notice` | See below |
+| flow with Back | flow `update_order_carrier` | Loads the order, pick a line, carriers are quoted, pick one, confirm. **Back** returns to the line with the pick kept |
+| flow → form | flow `refund_order` | Shows the order, then the refund form |
+| model procedure | `{ procedure: [...] }` | A search, then the carrier form; the order is a picker over `search_orders` |
+| refused procedure | `{ procedure: [...] }` | Writes before its last step, so it's refused |
+
+**Pickers.** The intent for `send_customer_notice` names only the tool. Its form is
+built from the tool definitions:
+
+- `customer_id` has an `x-source` on `list_customers`, which requires `business_id`. So the
+  form first asks for the business, using the picker from `business_id`'s own `x-source`.
+- The business and customer lists page 5 at a time ("Load more"), have a search box, and
+  the customer list has status and "Joined after" filters. None of that is in `x-source`:
+  it comes from the list tools' own params (`q`, `page`, `per_page`, an enum, a date).
+- `order_ids` is a multiselect, so it uses the host's TagPicker. Its source,
+  `search_orders`, takes `customer_id`, so it lists only the chosen customer's orders.
+- The POST sends only the tool's own params; the business was only for narrowing.
+
+Open `?strict` (e.g. `http://localhost:5199/?strict`) to turn off pickers matched by
+name: the "model procedure" order then becomes a plain number input, because
+`update_orders_carrier.order_id` has no `x-source`.
+
+The sidebar lists the tools the model sees and every request the library built.
+
+## Chatting with Claude
+
+With `CLAUDE=1`, the dev server answers `/api/chat` (`vite-shared.ts`) by calling Claude
+with the conversation and the tools, so the API key stays on the server. The SDK finds
+credentials the usual way: `ANTHROPIC_API_KEY` or an `ant auth login` profile. The loop,
+in `shared/chat.ts`:
+
+1. `modelTools()` turns `mcp-tools.json` plus `getFlowsAsTools()` into Messages API tools
+   (plain JSON Schema: the library's `_in` and `x-source` keys are left out).
+2. A `tool_use` from Claude becomes `{ tool_name: name, params: input }`, and the chat
+   renders it with `WizardRunner`. The model may leave params out: the form asks for them.
+3. `onDone` sends `resultForModel(state.context)` back as the `tool_result`, and Claude
+   replies. If the user types something else first, the open call gets an error result.
 
 ## The driver
 
-`npm run drive` is the same four paths without a browser: it serves `fixtures/` over
-`node:http`, configures the core, then walks sections 0–11 printing `getFlowsAsTools`,
-`resolveView`, `schemaToFormSpec`, each wizard step, the requests, and the guard rails.
-Useful when a change lands in `core/` and you want the runtime behaviour, not just the tests.
+`npm run drive` runs the same calls without a browser: it serves `fixtures/` over HTTP,
+configures the core with the shared fake backend, and prints the advertised tools, view
+resolution, each wizard step and the requests built. Use it to see runtime behaviour
+after a change to `core/`.

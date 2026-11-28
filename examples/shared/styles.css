@@ -263,3 +263,30 @@ pre.json {
   font-size: 12.5px;
   overflow: auto;
 }
+
+/* TagPicker: the host's own multiselect (react-app/src/fields, vue-app/src/fields) */
+.tag-picker .tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+.tag-picker .tag {
+  border: 1px solid #c7d2fe;
+  background: #eef2ff;
+  border-radius: 999px;
+  padding: 0 0.25rem 0 0.5rem;
+}
+.tag-picker .tag button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.tag-picker .filter {
+  margin-right: 0.5rem;
+}
+.tag-picker ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0;
+}

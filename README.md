@@ -15,7 +15,11 @@ core/       types · config · executor · wizard · dispatch · display   (pure
 react/      registry · resolver · types · form                         (rendering only)
 react/form/ inputs · option-picker                                    (form controls)
 __tests__/  core unit tests · React form DOM tests
+examples/   a React app and a Vue app over one fake backend, with an optional Claude chat
 ```
+
+To see it running: `cd examples && npm install && npm run dev:react` (or `dev:vue`), then
+read [examples/README.md](examples/README.md).
 
 ### Why this exists
 

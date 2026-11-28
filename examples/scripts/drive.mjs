@@ -1,14 +1,15 @@
 /**
  * Headless drive of the harness: no browser, no React/Vue.
  *
- * It configures the core the same way react-app/src/mcp.ts and vue-app/src/mcp.ts do
- * (three JSON files over HTTP + an injected fake transport) and then runs the library
- * calls each app makes, printing what the library produced. This is the runtime proof
- * for the four demo paths: read → view, write → form, flow → wizard, procedure.
+ * It configures the core the way shared/mcp.ts does for the apps (three JSON files
+ * over HTTP + the fake transport from shared/backend.ts) and then runs the library
+ * calls the apps make, printing what the library produced. It reads the built
+ * library (dist/), and Node 22.18+ loads shared/backend.ts as-is.
  *
  *   node scripts/drive.mjs
  */
 import { createServer } from "node:http";
+import { callLog, createTransport } from "../shared/backend.ts";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -51,104 +52,8 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-// ── fake backend: same fixtures the two apps serve ────────────────────────────
-const ORDERS = [
-  {
-    id: 123,
-    status: "shipped",
-    customer: "Ada Ling",
-    total: 84.5,
-    currency: "EUR",
-    warehouse_id: 7,
-    ship_to: "Berlin",
-    carrier: "DHL",
-    lines: [
-      { sku: "widget-1", qty: 2, price: 19.9 },
-      { sku: "gizmo-9", qty: 1, price: 44.7 },
-    ],
-  },
-  {
-    id: 124,
-    status: "open",
-    customer: "Noor Haddad",
-    total: 1210,
-    currency: "EUR",
-    warehouse_id: 7,
-    ship_to: "Tunis",
-    carrier: "none",
-    lines: [{ sku: "widget-1", qty: 60, price: 19.9 }],
-  },
-  {
-    id: 125,
-    status: "shipped",
-    customer: "Ada Ling",
-    total: 19.9,
-    currency: "EUR",
-    warehouse_id: 3,
-    ship_to: "Berlin",
-    carrier: "UPS",
-    lines: [{ sku: "widget-1", qty: 1, price: 19.9 }],
-  },
-];
-const REASONS = [
-  { code: "damaged", label: "Damaged on arrival" },
-  { code: "wrong_item", label: "Wrong item shipped" },
-  { code: "late", label: "Delivered late" },
-  { code: "customer", label: "Customer changed mind" },
-];
-
-const callLog = [];
-const transport = async (req, { signal }) => {
-  callLog.push({
-    tool: req.tool,
-    method: req.method,
-    path: req.path,
-    query: req.query,
-    body: req.body,
-    idempotencyKey: req.idempotencyKey ? "set" : undefined,
-  });
-  if (signal?.aborted) throw new Error("aborted");
-  const id = Number(req.input.order_id);
-  if (req.method === "GET" && /^\/api\/v1\/orders\/\d+$/.test(req.path)) {
-    const order = ORDERS.find((o) => o.id === id);
-    if (!order) throw new Error(`404 order ${id}`);
-    return order;
-  }
-  if (req.path === "/api/v1/orders") {
-    const q = String(req.query?.q ?? "").toLowerCase();
-    return ORDERS.filter(
-      (o) => !q || o.customer.toLowerCase().includes(q) || o.lines.some((l) => l.sku.includes(q)),
-    );
-  }
-  if (req.path === "/api/v1/refund-reasons") return { items: REASONS };
-  if (req.path === "/api/v1/orders/rate-quote") {
-    return {
-      rates: [
-        { carrier: "DHL Express", price: 9.4, eta_days: 1 },
-        { carrier: "UPS Standard", price: 6.1, eta_days: 3 },
-        { carrier: "PostNL", price: 4.3, eta_days: 5 },
-      ],
-    };
-  }
-  if (/\/refund$/.test(req.path)) {
-    const order = ORDERS.find((o) => o.id === id);
-    if (!order) throw new Error(`404 order ${id}`);
-    order.status = "refunded";
-    return {
-      refund_id: `rf-${id}`,
-      order_id: id,
-      amount: req.input.amount,
-      reason: req.input.reason,
-    };
-  }
-  if (/\/carrier$/.test(req.path)) {
-    const order = ORDERS.find((o) => o.id === id);
-    if (!order) throw new Error(`404 order ${id}`);
-    order.carrier = String(req.input.carrier);
-    return order;
-  }
-  throw new Error(`No fixture for ${req.method} ${req.path}`);
-};
+// ── fake backend: the same one the two apps use ──────────────────────────────
+const transport = createTransport();
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 const line = (t) => console.log(`\n\x1b[1m${t}\x1b[0m`);
@@ -319,10 +224,10 @@ line("5. chip: write → form  (schemaToFormSpec + ToolForm)");
 }
 
 // ── 6. flow → wizard ──────────────────────────────────────────────────────────
-line("6. chip: wizard (selects)  flow update_order_carrier");
+line("6. chip: flow with Back  flow update_order_carrier");
 await runWizard({ tool_name: "update_order_carrier", params: { order_id: 124 } });
 
-line("7. chip: wizard → form  flow refund_order");
+line("7. chip: flow → form  flow refund_order");
 await runWizard({ tool_name: "refund_order", params: { order_id: 125 } });
 
 line("8. chip: model procedure  (reads then writes)");
@@ -345,7 +250,7 @@ await runWizard({
 console.log("  refs work here too, but the model must know the exact JSON path: a bare array is");
 console.log("  [ … ] while a wrapped one is .result.items.0.id, and resolveRef does not unwrap lists.");
 
-line("9. chip: illegal procedure  (write in the middle)");
+line("9. chip: refused procedure  (write in the middle)");
 try {
   await runWizard({
     procedure: [{ tool: "update_orders_carrier" }, { tool: "get_order", inputs: { order_id: 123 } }],

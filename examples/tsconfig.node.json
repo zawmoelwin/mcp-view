@@ -1,0 +1,14 @@
+{
+  // The Vite configs and the dev-server Claude endpoint: Node code, not app code.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["vite-shared.ts", "react-app/vite.config.ts", "vue-app/vite.config.ts"]
+}

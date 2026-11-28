@@ -12,5 +12,5 @@
     // against this app's copy so components and plugins are the same Vue types.
     "paths": { "vue": ["../node_modules/vue"] }
   },
-  "include": ["src"]
+  "include": ["src", "../shared"]
 }

@@ -1,12 +1,15 @@
 import { createApp } from "vue";
 import { McpView } from "@zawmoelwin/mcp-view/vue";
 import App from "./App.vue";
-import "./styles.css";
+import TagPicker from "./fields/TagPicker.vue";
+import "../../shared/styles.css";
 
-// Same as the React entry: the glob path must be a literal written in this file (it is
-// inlined at build time), and the folder has to be exactly `./mcp-views/*`. The registry
-// keys by basename, so `card-grid.vue` is the display named "card-grid". McpView also
-// registers <McpToolForm> and <McpWizardRunner> for every template.
 createApp(App)
-  .use(McpView, { viewModules: import.meta.glob("./mcp-views/*", { eager: true }) })
+  .use(McpView, {
+    // Views register by file name: mcp-views/card-grid.vue is the display "card-grid". The
+    // glob must be a literal in this file (Vite inlines it at build time).
+    viewModules: import.meta.glob("./mcp-views/*", { eager: true }),
+    // Form fields by type; types not listed keep the built-in inputs.
+    fields: { multiselect: TagPicker },
+  })
   .mount("#root");

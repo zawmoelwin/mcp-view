@@ -7,19 +7,22 @@
     "dev:vue": "vite vue-app --config vue-app/vite.config.ts",
     "typecheck:react": "tsc -p react-app/tsconfig.json",
     "typecheck:vue": "vue-tsc -p vue-app/tsconfig.json",
-    "typecheck": "npm run typecheck:react && npm run typecheck:vue",
+    "typecheck": "npm run typecheck:react && npm run typecheck:vue && npm run typecheck:node",
     "build:react": "vite build react-app",
     "build:vue": "vite build vue-app",
     "build": "npm run build:react && npm run build:vue",
-    "drive": "node scripts/drive.mjs"
+    "drive": "node scripts/drive.mjs",
+    "typecheck:node": "tsc -p tsconfig.node.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@zawmoelwin/mcp-view": "file:..",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vue": "^3.5.46"
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
@@ -27,5 +30,8 @@
     "typescript": "^5.9",
     "vite": "^8.3.8",
     "vue-tsc": "^3"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
