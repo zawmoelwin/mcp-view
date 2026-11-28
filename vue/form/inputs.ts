@@ -1,4 +1,5 @@
 import { defineComponent, h, ref, type PropType } from "vue";
+import { fromDateInput, toDateInput } from "../../core/form";
 import type { FormFieldSpec } from "../../core/types";
 
 export const fieldProps = {
@@ -45,6 +46,14 @@ export const PlainInput = defineComponent({
           "aria-label": name,
           checked: value === true,
           onChange: (event: Event) => onChange((event.target as HTMLInputElement).checked),
+        });
+      }
+      if (field.type === "date" || field.type === "datetime") {
+        return h("input", {
+          "aria-label": name,
+          type: field.type === "date" ? "date" : "datetime-local",
+          value: toDateInput(field.type, value),
+          onInput: (event: Event) => onChange(fromDateInput(field.type, (event.target as HTMLInputElement).value)),
         });
       }
       const numeric = field.type === "integer" || field.type === "number";

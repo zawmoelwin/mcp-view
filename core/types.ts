@@ -67,14 +67,16 @@ export type XSource = {
   value?: string;
   /** field shown to the user */
   label?: string;
-  /** param on `tool` used for type-ahead filtering; omit if `tool` can't search */
-  search?: string;
+  /** param on `tool` used for type-ahead filtering; inferred when omitted, `false` for none */
+  search?: OptionSource["search"];
   /** inputs for `tool`; "$.field" refers to another field in the same form */
   params?: Record<string, unknown>;
   /** dotted path to the rows in the response, as in OptionSource */
   list?: string;
-  /** how `tool` pages, as in OptionSource; omit if it returns everything at once */
+  /** how `tool` pages, as in OptionSource; inferred when omitted, `false` for none */
   paging?: OptionSource["paging"];
+  /** which of `tool`'s params to offer as filters, as in OptionSource */
+  filters?: OptionSource["filters"];
 };
 
 /** One MCP tool definition (from the backend OpenAPI generator). */
@@ -151,12 +153,14 @@ export type OptionSource = {
   value: string;
   /** row field shown to the user, or a template like "{sku} · {customer.name}" */
   label: string;
-  /** param on `tool` that filters by the search text */
-  search?: string;
+  /** param on `tool` that filters by the search text; inferred from q/query/search…
+   *  when the form resolves the source, `false` for none */
+  search?: string | false;
   /** inputs for `tool`; "$.field" refers to another field in the same form */
   params?: Record<string, unknown>;
-  /** how `tool` pages; omit if it returns everything at once */
-  paging?: {
+  /** how `tool` pages; inferred from page/offset + limit/per_page params when the form
+   *  resolves the source, `false` if it returns everything at once */
+  paging?: false | {
     /** param carrying the page number (style "page", 1-based) or row offset (style "offset") */
     param: string;
     style?: "page" | "offset";
@@ -164,13 +168,20 @@ export type OptionSource = {
     sizeParam?: string;
     size?: number;
   };
+  /**
+   * Params of `tool` the picker offers as filters (status, date range…), by name.
+   * Default: every param `tool` declares except `search`, paging and `params`, and
+   * object params. `false`: none.
+   */
+  filters?: string[] | false;
 };
 
 export type FormFieldSpec = {
   /** the tool param this field fills */
   name: string;
   label?: string;
-  type: "text" | "number" | "integer" | "boolean" | "select" | "multiselect" | "json";
+  /** date: "YYYY-MM-DD"; datetime: an ISO timestamp (from `format: "date"` / `"date-time"`) */
+  type: "text" | "number" | "integer" | "boolean" | "date" | "datetime" | "select" | "multiselect" | "json";
   required?: boolean;
   description?: string;
   default?: unknown;
@@ -196,8 +207,15 @@ export type FieldComponentProps = {
   canSearch: boolean;
   /** the source tool pages: ask for more while `hasMore` */
   canPage: boolean;
+  /** filters the source tool accepts (see sourceFilters); pass their values to `load` */
+  filters: FormFieldSpec[];
   /** fields with a source: fetch one page of options (only from read-only tools) */
-  load?: (opts?: { search?: string; page?: number; signal?: AbortSignal }) => Promise<{ options: FormOption[]; hasMore: boolean }>;
+  load?: (opts?: {
+    search?: string;
+    page?: number;
+    filters?: Record<string, unknown>;
+    signal?: AbortSignal;
+  }) => Promise<{ options: FormOption[]; hasMore: boolean }>;
 };
 
 /** A form the LLM builds for one tool call, after reading x-source data. */

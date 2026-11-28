@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { configureMcpCore } from "../core/config";
 import { buildWizard } from "../core/dispatch";
-import { dependsOn, fieldComponentProps, loadOptions, missingDeps, schemaToFormSpec, sortByDependency } from "../core/form";
+import {
+  dependsOn, fieldComponentProps, fromDateInput, loadOptions, missingDeps, schemaToFormSpec, sortByDependency, sourceFilters, resolveSource, resolveSpec, missingFilters, toDateInput,
+} from "../core/form";
 import { currentStep } from "../core/wizard";
 import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
 
@@ -178,3 +180,86 @@ describe("x-source capabilities", () => {
     expect(inline.load).toBeUndefined();
   });
 });
+
+describe("source filters", () => {
+  const orders: McpToolMeta = {
+    name: "list_orders",
+    description: "",
+    inputSchema: { type: "object", properties: {
+      q: { type: "string" },
+      page: { type: "integer" },
+      customer_id: { type: "integer" },
+      status: { type: "string", enum: ["open", "held"] },
+      created_from: { type: "string", format: "date" },
+      updated_after: { type: "string", format: "date-time" },
+      warehouse_id: { type: "integer", "x-source": { tool: "list_warehouses", label: "name" } },
+      expand: { type: "object" },
+    } },
+    _meta: { method: "GET", path: "/orders" },
+  };
+  const source: OptionSource = { tool: "list_orders", value: "id", label: "number", search: "q",
+    paging: { param: "page" }, params: { customer_id: "$.customer_id" } };
+
+  it("offers the source tool's other params as filters, typed from its schema", async () => {
+    const calls = await setup(() => []);
+    await configureMcpCore({ tools: [orders], views: {}, flows: {}, transport: async (req) => (calls.push(req), []) });
+    // search, paging and wired params are the picker's own; an object param is no filter.
+    expect(sourceFilters(source).map((f) => [f.name, f.type])).toEqual([
+      ["status", "select"], ["created_from", "date"], ["updated_after", "datetime"], ["warehouse_id", "select"],
+    ]);
+    expect(sourceFilters({ ...source, filters: ["status", "expand"] }).map((f) => f.name)).toEqual(["status", "expand"]);
+    expect(sourceFilters({ ...source, filters: false })).toEqual([]);
+
+    await loadOptions(source, { customer_id: 3 }, { filters: { status: "held", created_from: "", customer_id: 99 } });
+    // Blank filters are dropped; a wired param wins over a filter of the same name.
+    expect(calls.at(-1)!.query).toEqual({ status: "held", customer_id: 3, page: 1 });
+  });
+
+  it("infers search, paging and scope from the source tool, and asks for unscoped required params", async () => {
+    const customers: McpToolMeta = {
+      name: "list_customers", description: "", _meta: { method: "GET", path: "/customers" },
+      inputSchema: { type: "object", required: ["business_id"], properties: {
+        keyword: { type: "string" },
+        page_no: { type: "integer" },
+        per_page: { type: "integer", default: 25 },
+        business_id: { type: "integer" },
+        region: { type: "string" },
+      } },
+    };
+    await configureMcpCore({ tools: [customers], views: {}, flows: {}, transport: async () => [] });
+    const bare: OptionSource = { tool: "list_customers", value: "id", label: "name" };
+    expect(resolveSource(bare)).toEqual({ ...bare, search: "keyword", paging: { param: "page_no", sizeParam: "per_page", size: 25 } });
+    expect(resolveSource({ ...bare, search: false, paging: false })).toEqual({ ...bare, search: false, paging: false });
+
+    // Unscoped: business_id is a required filter, listed first, and blocks loading until set.
+    const filters = sourceFilters(resolveSource(bare));
+    expect(filters.map((f) => [f.name, !!f.required])).toEqual([["business_id", true], ["region", false]]);
+    expect(missingFilters(filters, {}).map((f) => f.name)).toEqual(["business_id"]);
+    expect(missingFilters(filters, { business_id: 4 })).toEqual([]);
+
+    // Scoped by the form (a field, or a prefilled value): wired, waited on, no longer a filter.
+    const spec = resolveSpec({ tool: "x", fields: [
+      { name: "customer", type: "select", source: bare },
+      { name: "business_id", type: "integer" },
+    ] });
+    expect(spec.fields.map((f) => f.name)).toEqual(["business_id", "customer"]);
+    expect(spec.fields[1].source!.params).toEqual({ business_id: "$.business_id" });
+    expect(sourceFilters(spec.fields[1].source!).map((f) => f.name)).toEqual(["region"]);
+    const prefilled = resolveSpec({ tool: "x", fields: [{ name: "customer", type: "select", source: bare }] }, { business_id: 4 });
+    expect(prefilled.fields[0].source!.params).toEqual({ business_id: "$.business_id" });
+    // An optional, non-id sibling (region) is not wired implicitly.
+    const regional = resolveSpec({ tool: "x", fields: [{ name: "customer", type: "select", source: bare }, { name: "region", type: "text" }] });
+    expect(regional.fields[0].source!.params).toBeUndefined();
+  });
+
+  it("converts date inputs: dates as-is, datetimes between local input and ISO", () => {
+    expect(toDateInput("date", "2026-11-27")).toBe("2026-11-27");
+    expect(fromDateInput("date", "2026-11-27")).toBe("2026-11-27");
+    expect(fromDateInput("date", "")).toBeUndefined();
+    const iso = fromDateInput("datetime", "2026-11-27T09:30")!;
+    expect(new Date(iso).getTime()).toBe(new Date("2026-11-27T09:30").getTime());
+    expect(toDateInput("datetime", iso)).toBe("2026-11-27T09:30");
+    expect(toDateInput("datetime", "not a date")).toBe("");
+  });
+});
+

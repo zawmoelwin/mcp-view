@@ -195,3 +195,21 @@ describe("Vue field registry", () => {
   });
 });
 
+describe("Vue source filters", () => {
+  it("narrows a source's options with the filters its tool declares", async () => {
+    const queries: Record<string, unknown>[] = [];
+    await configureMcpCore({
+      tools: [{ name: "orders", description: "", _meta: { method: "GET", path: "/orders" },
+        inputSchema: { type: "object", properties: { status: { type: "string", enum: ["open", "held"] } } } }],
+      views: {}, flows: {},
+      transport: async (req) => (queries.push(req.query), [{ id: 1 }]),
+    });
+    const spec: FormSpec = { tool: "orders", fields: [{ name: "order", type: "select", source: { tool: "orders", value: "id", label: "id" } }] };
+    mount(() => h(ToolForm, { spec, onSubmit: vi.fn() }));
+    await settle();
+    expect(queries).toEqual([{}]);
+    await click(container.querySelectorAll('fieldset[aria-label="Filter order"] input[type="radio"]')[1]!); // held
+    await vi.waitFor(() => expect(queries.at(-1)).toEqual({ status: "held" }), { timeout: 1000 });
+  });
+});
+

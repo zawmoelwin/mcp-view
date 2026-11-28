@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { fromDateInput, toDateInput } from "../../core/form";
 import type { FormFieldSpec } from "../../core/types";
 
 export type FieldProps = {
@@ -33,6 +34,16 @@ export function PlainInput({ field, value, onChange }: FieldProps) {
   if (field.type === "boolean") {
     return (
       <input type="checkbox" aria-label={name} checked={value === true} onChange={(event) => onChange(event.target.checked)} />
+    );
+  }
+  if (field.type === "date" || field.type === "datetime") {
+    return (
+      <input
+        aria-label={name}
+        type={field.type === "date" ? "date" : "datetime-local"}
+        value={toDateInput(field.type, value)}
+        onChange={(event) => onChange(fromDateInput(field.type, event.target.value))}
+      />
     );
   }
   const numeric = field.type === "integer" || field.type === "number";

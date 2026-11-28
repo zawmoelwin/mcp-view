@@ -211,14 +211,32 @@ with consistent types, and only the row fields the picker needs.
 Support server-side search and bounded page sizes for large lists. Use a stable sort
 with a unique tie-breaker, 1-based pages or an offset, and an empty list after the last
 page. The current client infers more pages from the number of rows; it does not read
-`total`, `has_more`, or cursor tokens. Declare what the source tool can do in `x-source`
-(the same keys work in an LLM-built form's `source`):
+`total`, `has_more`, or cursor tokens. The form reads what the source tool can do from
+its schema; `x-source` (or an LLM-built form's `source`) only needs to correct it:
 
 | `x-source` key | Picker |
 |---|---|
-| `search: "q"` | A search box that calls the tool with `q=<text>`; without it, no search box |
-| `paging: { "param": "page", "sizeParam": "limit", "size": 50 }` | "Load more" for the next page; without it, one request |
+| `search: "q"` | A search box that calls the tool with `q=<text>`. Default: the tool's string param named `q`, `query`, `search`, `keyword(s)` or `term`; `false` for none |
+| `paging: { "param": "page", "sizeParam": "limit", "size": 50 }` | "Load more" for the next page. Default: a `page`/`page_no` (or `offset`/`skip`, with a size) param plus `limit`/`per_page`/`page_size` at its `default` or 50; `false` for one request |
 | `list: "data.customers"` | Where the rows are, when not the response itself or under `items`/`data`/`results`/`rows` |
+| `filters: ["status", "created_from"]` | Which of the tool's params to offer as filters; `false` for none (default below) |
+
+**Filters come from the source tool's own schema.** Every param the source tool declares,
+other than `search`, the paging params and those wired in `params`, is offered above the
+list to narrow it, typed from its schema: an `enum` is a select, `format: "date"` /
+`"date-time"` a date / date-time input, an `x-source` param a picker, a boolean a checkbox.
+Object params are skipped. So a lookup into `list_orders(q, page, status, created_from)`
+gets a status select and a date input with nothing listed in `x-source`; empty filters
+aren't sent. If the tool also takes params that aren't filters (`sort`, `include`), list
+the ones to show in `filters`.
+
+**Scope comes from the form; what's missing is asked first.** When the source tool takes
+a required or `*_id` param that the form already holds (a field, or a prefilled value
+such as the wizard's `business_id`), the picker sends it and waits for it, as if
+`params: { "business_id": "$.business_id" }` were written. A required param the form
+doesn't hold becomes a required filter, shown first: a customer lookup in a form with
+no business shows the business filter and "Choose business_id to list options", and
+lists nothing until it's set. Explicit `params` always win.
 
 **3. Preserve the metadata during tool generation.** Resolve schema references before
 copying each input property, retain `x-source`, enums, array item types, and required
@@ -807,6 +825,7 @@ result as a `form` intent:
 |--------------|-----------|
 | `select`, `multiselect` | Searchable dropdown with "Load more" pagination; multiselect shows chosen items as removable chips |
 | `text`, `number`, `integer`, `boolean` | Plain input / checkbox |
+| `date`, `datetime` | Date / date-time input; a datetime is sent as an ISO timestamp (UTC) |
 | `json` | Editable JSON text box (for object params the LLM filled in) |
 
 **Inline `options` vs `source`:** inline options are searched and paged in the browser.
@@ -887,7 +906,8 @@ Each gets `FieldComponentProps`. The capability flags come from the field's `sou
 | `missing` | Fields this one's source needs that are still empty; ask for those first |
 | `canSearch` | The source tool searches (inline options can always be filtered locally) |
 | `canPage` | The source tool pages: keep calling `load` while `hasMore` |
-| `load({ search?, page?, signal? })` | Fields with a source: one page of `{ options, hasMore }` |
+| `filters` | The source tool's filter fields (`FormFieldSpec[]`); render them and pass their values to `load` |
+| `load({ search?, page?, filters?, signal? })` | Fields with a source: one page of `{ options, hasMore }` |
 
 ```tsx
 function MyMultiSelect({ field, value, onChange, load, canSearch, canPage, missing }: FieldComponentProps) {
@@ -911,7 +931,7 @@ const spec = schemaToFormSpec(getMcpToolByName(intent.tool_name)!);
 
 Each param becomes a field: `x-source` → a `select` (`multiselect` for arrays) that loads
 its options from the source tool, `enum` (or `items.enum`) → inline options, `integer` /
-`number` / `boolean` → that type, `object` and other arrays → `json`, anything else →
+`number` / `boolean` → that type, `format: "date"` / `"date-time"` → `date` / `datetime`, `object` and other arrays → `json`, anything else →
 `text`. `required`, `title` (label), `description` and `default` are carried over. With no
 LLM to pick the row fields, `x-source.value` defaults to `"id"` and `label` to the value
 field, so set `label` (a field or a `"{code} · {name}"` template) for readable choices.
@@ -1095,7 +1115,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,

@@ -347,9 +347,9 @@ describe("ToolForm", () => {
     expect(container.textContent).toContain("B-only");
   });
 
-  it("hides the search box when the source tool can't search", async () => {
+  it("hides the search box when the source turns search off", async () => {
     await configure(async () => [{ id: "a" }]);
-    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "select", source: { tool: "list", value: "id", label: "id" } }] };
+    const spec: FormSpec = { tool: "save", fields: [{ name: "pick", type: "select", source: { tool: "list", value: "id", label: "id", search: false } }] };
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(container.querySelector('input[type="search"]')).toBeNull();
@@ -381,4 +381,47 @@ describe("ToolForm", () => {
       configureMcpReact({});
     }
   });
+
+  it("narrows a source's options with the filters its tool declares", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
+      name: "orders",
+      inputSchema: { type: "object", properties: {
+        status: { type: "string", enum: ["open", "held"] },
+        since: { type: "string", format: "date" },
+      } },
+      _meta: { method: "GET", path: "/orders" },
+    }] })));
+    const queries: Record<string, unknown>[] = [];
+    await configureMcpCore({ transport: async (request) => (queries.push(request.query), [{ id: 1 }]) });
+    const spec: FormSpec = { tool: "save", fields: [{ name: "order", type: "select", source: { tool: "orders", value: "id", label: "id" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(queries).toEqual([{}]);
+
+    await click(container.querySelector('fieldset[aria-label="Filter order"] input[type="radio"]')!); // status: open
+    await change(container.querySelector('input[type="date"]')!, "2026-11-01");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(queries.at(-1)).toEqual({ status: "open", since: "2026-11-01" });
+  });
+
+  it("asks for an unscoped required param before listing", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
+      name: "customers",
+      inputSchema: { type: "object", required: ["business_id"], properties: { business_id: { type: "integer" }, q: { type: "string" } } },
+      _meta: { method: "GET", path: "/customers" },
+    }] })));
+    const queries: Record<string, unknown>[] = [];
+    await configureMcpCore({ transport: async (request) => (queries.push(request.query), [{ id: 1 }]) });
+    const spec: FormSpec = { tool: "save", fields: [{ name: "customer", type: "select", source: { tool: "customers", value: "id", label: "id" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(queries).toEqual([]);
+    expect(container.textContent).toContain("Choose business_id to list options");
+    expect(container.querySelector('input[type="search"]')).not.toBeNull(); // q inferred as search
+
+    await change(container.querySelector('fieldset[aria-label="Filter customer"] input[type="number"]')!, "4");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(queries).toEqual([{ business_id: 4 }]);
+  });
 });
+

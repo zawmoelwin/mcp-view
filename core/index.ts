@@ -22,7 +22,7 @@ export { resolveView, matchWhen, extractList, isEmptyResult, safeStringify } fro
 export { executeTool } from "./executor";
 export { createSubmission, newIdempotencyKey, SubmissionPendingError } from "./submission";
 export type { SubmissionState } from "./submission";
-export { dependsOn, missingDeps, loadOptions, schemaToFormSpec, sortByDependency, fieldComponentProps } from "./form";
+export { dependsOn, missingDeps, loadOptions, schemaToFormSpec, sortByDependency, fieldComponentProps, sourceFilters, resolveSource, resolveSpec, missingFilters, toDateInput, fromDateInput } from "./form";
 export { createRegistry } from "./registry";
 export type { RegistryConfig } from "./registry";
 export {

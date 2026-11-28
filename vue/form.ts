@@ -1,7 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { computed, defineComponent, h, ref, shallowRef, type PropType } from "vue";
 import { getMcpToolByName, isReadOnlyTool } from "../core/config";
-import { dependsOn, fieldComponentProps } from "../core/form";
+import { dependsOn, fieldComponentProps, resolveSpec } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
@@ -42,7 +42,7 @@ export const ToolForm = defineComponent({
     // Compare JSON contents so equivalent objects from a parent render preserve edits;
     // a remount also resets the fields' own state (search text, raw JSON).
     return () =>
-      h(Form, { ...props, key: JSON.stringify([props.spec, props.initial]), submission, status: status.value, setStatus });
+      h(Form, { ...props, spec: resolveSpec(props.spec, props.initial), key: JSON.stringify([props.spec, props.initial]), submission, status: status.value, setStatus });
   },
 });
 

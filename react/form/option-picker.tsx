@@ -1,12 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { dependsOn, loadOptions, missingDeps } from "../../core/form";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { dependsOn, loadOptions, missingDeps, missingFilters, sourceFilters } from "../../core/form";
 import type { FormOption } from "../../core/types";
-import type { FieldProps } from "./inputs";
+import { JsonInput, PlainInput, type FieldProps } from "./inputs";
 
 const PAGE_SIZE = 50;
 
-/** Searchable single/multi picker; inline options page locally, sources page remotely. */
-export function OptionPicker({ field, value, onChange, values }: FieldProps & { values: Record<string, unknown> }) {
+/**
+ * Searchable single/multi picker; inline options page locally, sources page remotely.
+ * A source's filters (status, dates…) narrow the list; `nested` pickers, i.e. filters
+ * themselves, get none, so two sources filtering by each other can't recurse.
+ */
+export function OptionPicker({
+  field,
+  value,
+  onChange,
+  values,
+  nested = false,
+}: FieldProps & { values: Record<string, unknown>; nested?: boolean }) {
   const multiple = field.type === "multiselect";
   const source = field.source;
   const [search, setSearch] = useState("");
@@ -16,23 +26,37 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE_SIZE);
+  const [filterValues, setFilterValues] = useState<Record<string, unknown>>({});
+  const filters = useMemo(
+    () => (source && !nested ? sourceFilters(source) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [JSON.stringify(source), nested],
+  );
   // Keep labels for selected options after searching or paging hides their rows.
   const labels = useRef(new Map<unknown, string>(field.options?.map((option) => [option.value, option.label])));
   const request = useRef(0);
   // Cancels the in-flight page when a newer search, a parent change or unmount replaces it.
   const inFlight = useRef<AbortController | null>(null);
   const missing = missingDeps(field, values);
-  const queryKey = JSON.stringify([source, dependsOn(field).map((name) => values[name]), search]);
+  const queryKey = JSON.stringify([source, dependsOn(field).map((name) => values[name]), search, filterValues]);
+  const hasFilter = Object.values(filterValues).some((v) => v !== undefined);
+  // e.g. the business to list customers of, when the form doesn't already say
+  const asking = missingFilters(filters, filterValues);
 
   const fetchPage = async (nextPage: number) => {
-    if (!source || missing.length > 0) return;
+    if (!source || missing.length > 0 || asking.length > 0) return;
     const id = ++request.current;
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
     setLoading(true);
     try {
-      const result = await loadOptions(source, values, { search, page: nextPage, signal: controller.signal });
+      const result = await loadOptions(source, values, {
+        search,
+        page: nextPage,
+        filters: filterValues,
+        signal: controller.signal,
+      });
       if (id !== request.current) return;
       for (const option of result.options) labels.current.set(option.value, option.label);
       setLoaded((previous) => {
@@ -58,9 +82,9 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
     setPage(1);
     setHasMore(false);
     setError(null);
-    setLoading(missing.length === 0);
+    setLoading(missing.length === 0 && asking.length === 0);
     // shortcut: fixed 300ms search debounce; expose it only if a host needs tuning.
-    const timer = setTimeout(() => void fetchPage(1), search ? 300 : 0);
+    const timer = setTimeout(() => void fetchPage(1), search || hasFilter ? 300 : 0);
     return () => {
       clearTimeout(timer);
       // Invalidate immediately, including the gap before the next debounced fetch.
@@ -96,6 +120,30 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
         <summary aria-disabled={missing.length > 0}>{summary}</summary>
         {missing.length === 0 && (
           <div>
+            {filters.length > 0 && (
+              <fieldset aria-label={`Filter ${field.label ?? field.name}`}>
+                {filters.map((filter) => {
+                  const props = {
+                    field: filter,
+                    value: filterValues[filter.name],
+                    onChange: (next: unknown) => setFilterValues((previous) => ({ ...previous, [filter.name]: next })),
+                  };
+                  return (
+                    <div key={filter.name}>
+                      {filter.label ?? filter.name}{" "}
+                      {filter.type === "select" || filter.type === "multiselect" ? (
+                        <OptionPicker {...props} values={filterValues} nested />
+                      ) : filter.type === "json" ? (
+                        <JsonInput {...props} />
+                      ) : (
+                        <PlainInput {...props} />
+                      )}
+                    </div>
+                  );
+                })}
+              </fieldset>
+            )}
+            {asking.length > 0 && <p>Choose {asking.map((f) => f.label ?? f.name).join(", ")} to list options</p>}
             {(!source || source.search) && (
               <input
                 type="search"
@@ -123,7 +171,7 @@ export function OptionPicker({ field, value, onChange, values }: FieldProps & { 
                 </li>
               ))}
             </ul>
-            {!loading && visible.length === 0 && <p>No matches</p>}
+            {!loading && asking.length === 0 && visible.length === 0 && <p>No matches</p>}
             {loading && <p>Loading…</p>}
             {more && !loading && (
               <button type="button" onClick={loadMore}>

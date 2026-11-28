@@ -1,15 +1,26 @@
-import { computed, defineComponent, h, onUnmounted, ref, watch, type PropType } from "vue";
-import { dependsOn, loadOptions, missingDeps } from "../../core/form";
+import { computed, defineComponent, getCurrentInstance, h, onUnmounted, ref, watch, type Component, type PropType } from "vue";
+import { dependsOn, loadOptions, missingDeps, missingFilters, sourceFilters } from "../../core/form";
 import type { FormOption } from "../../core/types";
-import { fieldProps } from "./inputs";
+import { fieldProps, JsonInput, PlainInput } from "./inputs";
 
 const PAGE_SIZE = 50;
 
-/** Searchable single/multi picker; inline options page locally, sources page remotely. */
+/**
+ * Searchable single/multi picker; inline options page locally, sources page remotely.
+ * A source's filters (status, dates…) narrow the list; `nested` pickers, i.e. filters
+ * themselves, get none, so two sources filtering by each other can't recurse.
+ */
 export const OptionPicker = defineComponent({
   name: "McpOptionPicker",
-  props: { ...fieldProps, values: { type: Object as PropType<Record<string, unknown>>, required: true } },
+  props: {
+    ...fieldProps,
+    values: { type: Object as PropType<Record<string, unknown>>, required: true },
+    nested: { type: Boolean, default: false },
+  },
   setup(props) {
+    const self = getCurrentInstance()!.type as Component;
+    const filterValues = ref<Record<string, unknown>>({});
+    const filters = computed(() => (props.field.source && !props.nested ? sourceFilters(props.field.source) : []));
     const multiple = computed(() => props.field.type === "multiselect");
     const search = ref("");
     const loaded = ref<FormOption[]>([]);
@@ -24,17 +35,24 @@ export const OptionPicker = defineComponent({
     // Cancels the in-flight page when a newer search, a parent change or unmount replaces it.
     let inFlight: AbortController | null = null;
     const missing = computed(() => missingDeps(props.field, props.values));
+    // e.g. the business to list customers of, when the form doesn't already say
+    const asking = computed(() => missingFilters(filters.value, filterValues.value));
 
     const fetchPage = async (nextPage: number) => {
       const source = props.field.source;
-      if (!source || missing.value.length > 0) return;
+      if (!source || missing.value.length > 0 || asking.value.length > 0) return;
       const id = ++request;
       inFlight?.abort();
       const controller = new AbortController();
       inFlight = controller;
       loading.value = true;
       try {
-        const result = await loadOptions(source, props.values, { search: search.value, page: nextPage, signal: controller.signal });
+        const result = await loadOptions(source, props.values, {
+          search: search.value,
+          page: nextPage,
+          filters: filterValues.value,
+          signal: controller.signal,
+        });
         if (id !== request) return;
         for (const option of result.options) labels.set(option.value, option.label);
         // Rows can shift between page requests (offset paging over changing data), so a
@@ -53,7 +71,12 @@ export const OptionPicker = defineComponent({
 
     // Tracks the source, its referenced values, and search by JSON content.
     const queryKey = computed(() =>
-      JSON.stringify([props.field.source, dependsOn(props.field).map((name) => props.values[name]), search.value]),
+      JSON.stringify([
+        props.field.source,
+        dependsOn(props.field).map((name) => props.values[name]),
+        search.value,
+        filterValues.value,
+      ]),
     );
     watch(
       queryKey,
@@ -63,9 +86,10 @@ export const OptionPicker = defineComponent({
         page.value = 1;
         hasMore.value = false;
         error.value = null;
-        loading.value = missing.value.length === 0;
+        loading.value = missing.value.length === 0 && asking.value.length === 0;
         // shortcut: fixed 300ms search debounce; expose it only if a host needs tuning.
-        const timer = setTimeout(() => void fetchPage(1), search.value ? 300 : 0);
+        const hasFilter = Object.values(filterValues.value).some((v) => v !== undefined);
+        const timer = setTimeout(() => void fetchPage(1), search.value || hasFilter ? 300 : 0);
         onCleanup(() => {
           clearTimeout(timer);
           // Invalidate immediately, including the gap before the next debounced fetch.
@@ -103,6 +127,25 @@ export const OptionPicker = defineComponent({
           h("summary", { "aria-disabled": missing.value.length > 0 }, summary),
           missing.value.length === 0 &&
             h("div", [
+              filters.value.length > 0 &&
+                h(
+                  "fieldset",
+                  { "aria-label": `Filter ${name}` },
+                  filters.value.map((filter) => {
+                    const input = {
+                      field: filter,
+                      value: filterValues.value[filter.name],
+                      onChange: (next: unknown) => (filterValues.value = { ...filterValues.value, [filter.name]: next }),
+                    };
+                    return h("div", { key: filter.name }, [
+                      `${filter.label ?? filter.name} `,
+                      filter.type === "select" || filter.type === "multiselect"
+                        ? h(self, { ...input, values: filterValues.value, nested: true })
+                        : h(filter.type === "json" ? JsonInput : PlainInput, input),
+                    ]);
+                  }),
+                ),
+              asking.value.length > 0 && h("p", `Choose ${asking.value.map((f) => f.label ?? f.name).join(", ")} to list options`),
               (!source || source.search) &&
                 h("input", {
                   type: "search",
@@ -130,7 +173,7 @@ export const OptionPicker = defineComponent({
                   ]),
                 ),
               ),
-              !loading.value && visible.length === 0 && h("p", "No matches"),
+              !loading.value && asking.value.length === 0 && visible.length === 0 && h("p", "No matches"),
               loading.value && h("p", "Loading…"),
               more && !loading.value && h("button", { type: "button", onClick: loadMore }, "Load more"),
               error.value && h("p", { role: "alert" }, error.value),
