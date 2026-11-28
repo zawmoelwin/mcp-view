@@ -207,6 +207,8 @@ export type FieldComponentProps = {
   canSearch: boolean;
   /** the source tool pages: ask for more while `hasMore` */
   canPage: boolean;
+  /** the source tool requires its search param: call `load` only once the user has typed */
+  searchRequired: boolean;
   /** filters the source tool accepts (see sourceFilters); pass their values to `load` */
   filters: FormFieldSpec[];
   /** fields with a source: fetch one page of options (only from read-only tools) */
@@ -314,6 +316,10 @@ export type StepDescriptor = {
   form?: FormSpec;
   /** The whole "submit vs next": terminal=true on the last step. */
   action: { label: string; terminal: boolean };
+  /** Show a Back button: goBack(state) returns to the previous step the user answered. */
+  canGoBack: boolean;
+  /** After going back: what the user gave this step before, to prefill the form / selection. */
+  previous?: { input?: Record<string, unknown>; selection?: unknown };
 };
 
 export type CoreConfig = {

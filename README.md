@@ -953,7 +953,8 @@ Each gets `FieldComponentProps`. The capability flags come from the field's `sou
 | `missing` | Fields this one's source needs that are still empty; ask for those first |
 | `canSearch` | The source tool searches (inline options can always be filtered locally) |
 | `canPage` | The source tool pages: keep calling `load` while `hasMore` |
-| `filters` | The source tool's filter fields (`FormFieldSpec[]`); render them and pass their values to `load` |
+| `searchRequired` | The source tool requires its search param: call `load` only after the user types |
+| `filters` | The source tool's filter fields (`FormFieldSpec[]`); render them and pass their values to `load`. Don't call `load` while a `required` filter is blank. A filter with its own `source` lists its options with `loadOptions(filter.source, filterValues)` from the core |
 | `load({ search?, page?, filters?, signal? })` | Fields with a source: one page of `{ options, hasMore }` |
 
 ```tsx
@@ -961,6 +962,12 @@ function MyMultiSelect({ field, value, onChange, load, canSearch, canPage, missi
   // e.g. <Combobox multiple searchable={canSearch} onScrollEnd={canPage ? nextPage : undefined} ... />
 }
 ```
+
+Registered components replace the built-ins wherever a form renders: `ToolForm`, and
+every form step of `WizardRunner` (schema-built or LLM-built). A wizard `select` step,
+which picks rows from an earlier step's result, keeps its own list and doesn't use them.
+`__tests__/field-registry.test.tsx` runs a complete host setup: text, integer, select and
+multiselect components with search, "more" paging and a status filter.
 
 `load` only calls read-only tools, and changing a field still clears the fields that
 depend on it. Pass `signal` and abort it when a newer search replaces a request.
@@ -1022,6 +1029,14 @@ the intent stay editable. A procedure that writes before its last step is refuse
 error in place of the wizard. `onDone` fires once, when the last step completes. The runner
 has no cancel button or chrome; render those around it.
 
+**Back.** The whole wizard is built up front, and nothing changes data until the last
+step is sent, so the user can go back. A Back button returns to the previous step they
+answered, with their answer filled in (the form's values, or the picked row). Steps
+that ran by themselves are passed over and run again on the way forward, with whatever
+the user changed. Later steps are dropped; their reads repeat. Back is not offered
+past a step that already wrote (a mid-flow write in `allowMidFlowWrites`), since
+redoing it would write twice, nor after the last step is sent.
+
 In Vue, the same component takes the same props; `onDone` and `onSubmit` also work as
 `@done` and `@submit`:
 
@@ -1035,7 +1050,7 @@ To drive the steps yourself, or in another framework, use the core directly:
 ### Run a tool / flow from an LLM intent
 
 ```ts
-import { buildWizard, currentStep, advanceWith, executeTool } from "@/lib/mcp-framework/core";
+import { buildWizard, currentStep, advanceWith, goBack, executeTool } from "@/lib/mcp-framework/core";
 import { getViewByName } from "@/lib/mcp-framework/react";
 
 // intent comes from the LLM: { tool_name, params }, { procedure: [...] } or { form: {...} }
@@ -1057,6 +1072,11 @@ if (step.kind === "select") {
 // In React, use a functional update so a late result sees the newest state:
 //   setState((latest) => advanceWith(latest, { input, result }, step.stepId));
 // state.status === "done" when the last step completes
+
+// Back (show when step.canGoBack): the previous answered step, its answer in
+// step.previous ({ input } for a form, { selection } for a select; previousPick(step)
+// gives the selected row indexes). Prefill the form with { ...step.inputs, ...step.previous?.input }.
+state = goBack(state, step.stepId);
 ```
 
 ### Use a decision model (e.g. JEV) instead of an LLM
@@ -1164,7 +1184,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
 - `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
-  `resolveStepInputs(step, ctx)`, `isDone(state)`
+  `goBack(state, stepId?)`, `previousPick(step)`, `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`
 - types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, `AuthResult`, `SubmissionState`, …

@@ -144,6 +144,23 @@ describe("Vue WizardRunner", () => {
     expect(signals[0]?.aborted).toBe(true);
   });
 
+  it("goes back to the picked row and keeps the pick", async () => {
+    await setup((req) => (req.tool === "get_order" ? { id: 7, lines: [{ id: 1, sku: "SKU-1" }, { id: 2, sku: "SKU-2" }] } : null));
+    const intent = { procedure: [
+      { id: "order", tool: "get_order", kind: "tool" as const },
+      { id: "line", tool: "get_order", kind: "select" as const, from: "$.order.result.lines" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ], params: { order_id: 7 } };
+    mount(() => h(WizardRunner, { intent }));
+    await settle();
+    await click(container.querySelectorAll('input[type="radio"]')[1]);
+    await click(button("Next"));
+    await click(button("Back"));
+    const radios = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect([...radios].map((r) => r.checked)).toEqual([false, true]);
+    expect(button("Back")).toBeUndefined(); // only the auto-run read is behind it
+  });
+
   it("refuses a procedure that writes before its last step", async () => {
     await setup(() => null);
     mount(() => h(WizardRunner, { intent: { procedure: [{ tool: "update_carrier" }, { tool: "get_order" }] } }));
@@ -189,6 +206,30 @@ describe("Vue field registry", () => {
       await click(button("pick"));
       await submit();
       expect(onSubmit).toHaveBeenCalledWith({ picks: ["x"] }, { idempotencyKey: expect.any(String) });
+    } finally {
+      configureMcpVue({});
+    }
+  });
+});
+
+describe("Vue field registry: scalar types", () => {
+  it("renders registered text and integer components", async () => {
+    await setup(() => null);
+    const Box = (kind: string) => defineComponent({
+      props: ["field", "value", "values", "onChange", "missing", "canSearch", "canPage", "searchRequired", "filters", "load"],
+      setup: (props) => () => h("input", { "data-custom": `${kind}:${props.field.name}`, onInput: (e: Event) => props.onChange((e.target as HTMLInputElement).value) }),
+    });
+    configureMcpVue({ fields: { text: Box("text"), integer: Box("integer") } });
+    const onSubmit = vi.fn();
+    try {
+      mount(() => h(ToolForm, { spec: { tool: "update_carrier", fields: [
+        { name: "carrier", type: "text" }, { name: "order_id", type: "integer" }, { name: "note", type: "json" },
+      ] }, confirmWrites: false, onSubmit }));
+      expect([...container.querySelectorAll("[data-custom]")].map((e) => e.getAttribute("data-custom"))).toEqual(["text:carrier", "integer:order_id"]);
+      expect(container.querySelector("textarea")).not.toBeNull(); // json: not registered, built-in
+      await type(container.querySelector("[data-custom='text:carrier']")!, "UPS");
+      await submit();
+      expect(onSubmit).toHaveBeenCalledWith({ carrier: "UPS" }, { idempotencyKey: expect.any(String) });
     } finally {
       configureMcpVue({});
     }

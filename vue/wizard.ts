@@ -9,7 +9,9 @@ import {
   buildWizard,
   currentStep,
   executeTool,
+  goBack,
   isDone,
+  previousPick,
   safeStringify,
   type McpIntent,
   type StepContribution,
@@ -49,6 +51,8 @@ export const WizardRunner = defineComponent({
       state.value = next;
       if (isDone(next)) props.onDone?.(next);
     };
+
+    const back = (stepId: string) => (state.value = goBack(state.value!, stepId));
 
     const run = async (
       current: StepDescriptor,
@@ -102,13 +106,15 @@ export const WizardRunner = defineComponent({
         active = h(ToolForm, {
           key: current.stepId,
           spec: current.form,
-          initial: current.inputs,
+          initial: { ...current.inputs, ...current.previous?.input },
           submitLabel: current.action.label,
           onSubmit: (values: Record<string, unknown>, { idempotencyKey }: { idempotencyKey: string }) =>
             run(current, values, { idempotencyKey }),
         });
       }
-      return h("div", { "aria-busy": auto.value.pending }, [...views, active]);
+      const backButton = current?.canGoBack && !auto.value.pending &&
+        h("button", { type: "button", onClick: () => back(current.stepId) }, "Back");
+      return h("div", { "aria-busy": auto.value.pending }, [...views, active, backButton]);
     };
   },
 });
@@ -128,7 +134,8 @@ const SelectStep = defineComponent({
     onPick: { type: Function as PropType<(selection: unknown) => void>, required: true },
   },
   setup(props) {
-    const chosen = ref<number[]>([]);
+    // Back to this step: start from the earlier pick (rows matched by content).
+    const chosen = ref<number[]>(previousPick(props.step));
     return () => {
       const { step, onPick } = props;
       const items = step.selectFrom ?? [];

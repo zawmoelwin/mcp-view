@@ -220,6 +220,7 @@ export function fieldComponentProps(
     missing: missingDeps(field, values),
     canSearch: source ? !!source.search : true,
     canPage: !!source?.paging,
+    searchRequired: source ? searchRequired(source) : false,
     filters: source ? sourceFilters(source) : [],
     ...(source ? { load: (opts?: Parameters<typeof loadOptions>[2]) => loadOptions(source, values, opts) } : {}),
   };

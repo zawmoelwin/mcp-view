@@ -10,7 +10,7 @@
  * non-final wizard step shows "Next" — with no special-casing in the UI.
  */
 import { getMcpToolByName, isReadOnlyTool } from "./config";
-import { extractList, resolveRef } from "./display";
+import { extractList, resolveRef, safeStringify } from "./display";
 import { schemaToFormSpec, sortByDependency } from "./form";
 import type {
   FlowDef,
@@ -84,16 +84,61 @@ function stepForm(step: FlowStep, inputs: Record<string, unknown>, autoRun: bool
   return { ...form, fields: sortByDependency(form.fields.filter((field) => !wired.has(field.name))) };
 }
 
-export function currentStep(state: WizardState): StepDescriptor {
-  const step = state.flow.steps[state.stepIndex];
-  const terminal = state.stepIndex >= state.flow.steps.length - 1;
-  const readOnly = stepTools(step).every((t) => isReadOnlyTool(getMcpToolByName(t)));
+const isReadOnlyStep = (step: FlowStep) => stepTools(step).every((t) => isReadOnlyTool(getMcpToolByName(t)));
+
+/** Whether step `index` runs without the user, given the context so far. */
+function runsItself(state: WizardState, index: number): boolean {
+  const step = state.flow.steps[index];
   const inputs = resolveStepInputs(step, state.context);
   const required = step.tool ? (getMcpToolByName(step.tool)?.inputSchema?.required ?? []) : [];
   const complete = required.every((k) => inputs[k] != null && inputs[k] !== "");
   // A write never runs on render: StrictMode or a remount would run it twice, unseen.
   // A read missing a required input asks for it instead of failing.
-  const autoRun = step.kind === "tool" && (step.autoRun ?? false) && readOnly && complete;
+  return step.kind === "tool" && (step.autoRun ?? false) && isReadOnlyStep(step) && complete;
+}
+
+/**
+ * The step Back returns to: the latest earlier step the user answered (auto-run reads
+ * are passed over; they run again on the way forward). None once a write has run:
+ * it can't be taken back, and redoing it would repeat it.
+ */
+function backTarget(state: WizardState): number | null {
+  if (state.status === "done") return null;
+  for (let i = state.stepIndex - 1; i >= 0; i--) {
+    if (!isReadOnlyStep(state.flow.steps[i])) return null;
+    if (!runsItself(state, i)) return i;
+  }
+  return null;
+}
+
+/**
+ * Go back to the previous step the user answered, keeping its answer to prefill
+ * (`StepDescriptor.previous`). Later steps' data is dropped: their reads run again with
+ * whatever the user changes. Like advanceWith, pass the current `stepId` so a stale
+ * click can't move a wizard that already moved.
+ */
+export function goBack(state: WizardState, stepId?: string): WizardState {
+  const step = state.flow.steps[state.stepIndex];
+  if (stepId !== undefined && stepId !== step.id) {
+    throw new Error(`Step "${stepId}" is not the current step ("${step.id}"); it may have moved already`);
+  }
+  const target = backTarget(state);
+  if (target === null) throw new Error("Cannot go back from this step");
+  const later = new Set(state.flow.steps.slice(target + 1).map((s) => s.id));
+  const context = Object.fromEntries(Object.entries(state.context).filter(([id]) => !later.has(id)));
+  // The answer stays to prefill; its result goes, so no stale view shows while it's redone.
+  const { input, selection } = context[state.flow.steps[target].id] ?? {};
+  context[state.flow.steps[target].id] = { input, selection };
+  return { ...state, context, stepIndex: target };
+}
+
+export function currentStep(state: WizardState): StepDescriptor {
+  const step = state.flow.steps[state.stepIndex];
+  const terminal = state.stepIndex >= state.flow.steps.length - 1;
+  const readOnly = isReadOnlyStep(step);
+  const inputs = resolveStepInputs(step, state.context);
+  const autoRun = runsItself(state, state.stepIndex);
+  const answered = state.context[step.id];
   return {
     stepId: step.id,
     kind: step.kind,
@@ -108,6 +153,8 @@ export function currentStep(state: WizardState): StepDescriptor {
     autoRun,
     readOnly,
     form: stepForm(step, inputs, autoRun),
+    canGoBack: backTarget(state) !== null,
+    ...(answered ? { previous: { input: answered.input, selection: answered.selection } } : {}),
     action: {
       label: terminal ? (step.submitLabel ?? "Submit") : (step.nextLabel ?? "Next"),
       terminal,
@@ -140,4 +187,13 @@ export function advanceWith(state: WizardState, contribution: StepContribution, 
 
 export function isDone(state: WizardState): boolean {
   return state.status === "done";
+}
+
+/** Select steps, after going back: indexes in `selectFrom` of the earlier pick (matched by content). */
+export function previousPick(step: StepDescriptor): number[] {
+  const before = step.previous?.selection;
+  if (before === undefined) return [];
+  const picks = Array.isArray(before) && step.selectMode === "multi" ? before : [before];
+  const picked = new Set(picks.map((v) => safeStringify(v)));
+  return (step.selectFrom ?? []).flatMap((item, index) => (picked.has(safeStringify(item)) ? [index] : []));
 }

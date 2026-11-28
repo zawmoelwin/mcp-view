@@ -9,7 +9,9 @@ import {
   buildWizard,
   currentStep,
   executeTool,
+  goBack,
   isDone,
+  previousPick,
   safeStringify,
   type McpIntent,
   type StepContribution,
@@ -61,6 +63,12 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
     latest.current = next;
     setState(next);
     if (isDone(next)) done.current?.(next);
+  };
+
+  const back = (stepId: string) => {
+    const next = goBack(latest.current, stepId);
+    latest.current = next;
+    setState(next);
   };
 
   const run = async (
@@ -119,11 +127,16 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
         <ToolForm
           key={step.stepId}
           spec={step.form}
-          initial={step.inputs}
+          initial={{ ...step.inputs, ...step.previous?.input }}
           submitLabel={step.action.label}
           onSubmit={(values, { idempotencyKey }) => run(step, values, { idempotencyKey })}
         />
       ) : null}
+      {step?.canGoBack && !auto.pending && (
+        <button type="button" onClick={() => back(step.stepId)}>
+          Back
+        </button>
+      )}
     </div>
   );
 }
@@ -140,7 +153,8 @@ function itemLabel(item: unknown): string {
 function SelectStep({ step, onPick }: { step: StepDescriptor; onPick: (selection: unknown) => void }) {
   const items = step.selectFrom ?? [];
   const multiple = step.selectMode === "multi";
-  const [chosen, setChosen] = useState<number[]>([]);
+  // Back to this step: start from the earlier pick (rows matched by content).
+  const [chosen, setChosen] = useState<number[]>(() => previousPick(step));
   const toggle = (index: number) =>
     setChosen((previous) =>
       !multiple ? [index] : previous.includes(index) ? previous.filter((i) => i !== index) : [...previous, index],

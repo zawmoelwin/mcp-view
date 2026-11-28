@@ -180,6 +180,15 @@ describe("x-source capabilities", () => {
     expect(inline).toMatchObject({ canSearch: true, canPage: false });
     expect(inline.load).toBeUndefined();
   });
+
+  it("tells a custom component when the source requires search text", async () => {
+    await configureMcpCore({ views: {}, flows: {}, transport: async () => [], tools: [{
+      name: "search_orders", description: "", _meta: { method: "GET", path: "/orders" },
+      inputSchema: { type: "object", required: ["q"], properties: { q: { type: "string" } } },
+    }] });
+    const spec = resolveSpec({ tool: "x", fields: [{ name: "o", type: "select", source: { tool: "search_orders", value: "id", label: "id" } }] });
+    expect(fieldComponentProps(spec.fields[0], {}, () => {})).toMatchObject({ canSearch: true, searchRequired: true });
+  });
 });
 
 describe("source filters", () => {

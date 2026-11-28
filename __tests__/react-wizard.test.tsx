@@ -127,4 +127,28 @@ describe("WizardRunner", () => {
     await act(async () => root.render(<WizardRunner intent={intent} />));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("can change data");
   });
+
+  it("goes back to an answered step with its answer, and runs the new one forward", async () => {
+    const calls = await setup((req) => (req.tool === "get_order" ? { id: req.input.order_id } : { ok: true }));
+    const intent = { procedure: [
+      { id: "order", tool: "get_order" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ] };
+    await act(async () => root.render(<WizardRunner intent={intent} />));
+    expect(container.querySelector("button")?.textContent).not.toBe("Back");
+    await type(container.querySelector("fieldset input")!, "7");
+    await click(button("Next"));
+    expect(text()).toContain("carrier");
+
+    await click(button("Back"));
+    const orderInput = container.querySelector<HTMLInputElement>("fieldset input")!;
+    expect(orderInput.value).toBe("7"); // the earlier answer
+    await type(orderInput, "8");
+    await click(button("Next"));
+    expect(calls.map((c) => c.input)).toEqual([{ order_id: 7 }, { order_id: 8 }]);
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await click(button("Submit"));
+    await click(button("Confirm"));
+    expect(calls.at(-1)).toMatchObject({ tool: "update_carrier", input: { order_id: 8, carrier: "UPS" } });
+  });
 });

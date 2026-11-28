@@ -39,6 +39,8 @@ export {
   createWizard,
   currentStep,
   advanceWith,
+  goBack,
+  previousPick,
   resolveStepInputs,
   isDone,
 } from "./wizard";
