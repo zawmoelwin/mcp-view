@@ -1,5 +1,5 @@
 import { computed, defineComponent, getCurrentInstance, h, onUnmounted, ref, watch, type Component, type PropType } from "vue";
-import { dependsOn, loadOptions, missingDeps, missingFilters, sourceFilters } from "../../core/form";
+import { dependsOn, loadOptions, missingDeps, missingFilters, searchRequired, sourceFilters } from "../../core/form";
 import type { FormOption } from "../../core/types";
 import { fieldProps, JsonInput, PlainInput } from "./inputs";
 
@@ -37,10 +37,12 @@ export const OptionPicker = defineComponent({
     const missing = computed(() => missingDeps(props.field, props.values));
     // e.g. the business to list customers of, when the form doesn't already say
     const asking = computed(() => missingFilters(filters.value, filterValues.value));
+    const typeFirst = computed(() => !!props.field.source && searchRequired(props.field.source) && !search.value.trim());
+    const blocked = computed(() => asking.value.length > 0 || typeFirst.value);
 
     const fetchPage = async (nextPage: number) => {
       const source = props.field.source;
-      if (!source || missing.value.length > 0 || asking.value.length > 0) return;
+      if (!source || missing.value.length > 0 || blocked.value) return;
       const id = ++request;
       inFlight?.abort();
       const controller = new AbortController();
@@ -86,7 +88,7 @@ export const OptionPicker = defineComponent({
         page.value = 1;
         hasMore.value = false;
         error.value = null;
-        loading.value = missing.value.length === 0 && asking.value.length === 0;
+        loading.value = missing.value.length === 0 && !blocked.value;
         // shortcut: fixed 300ms search debounce; expose it only if a host needs tuning.
         const hasFilter = Object.values(filterValues.value).some((v) => v !== undefined);
         const timer = setTimeout(() => void fetchPage(1), search.value || hasFilter ? 300 : 0);
@@ -173,7 +175,8 @@ export const OptionPicker = defineComponent({
                   ]),
                 ),
               ),
-              !loading.value && asking.value.length === 0 && visible.length === 0 && h("p", "No matches"),
+              typeFirst.value && asking.value.length === 0 && h("p", "Type to search"),
+              !loading.value && !blocked.value && visible.length === 0 && h("p", "No matches"),
               loading.value && h("p", "Loading…"),
               more && !loading.value && h("button", { type: "button", onClick: loadMore }, "Load more"),
               error.value && h("p", { role: "alert" }, error.value),

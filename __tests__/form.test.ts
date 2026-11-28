@@ -6,6 +6,7 @@ import {
   dependsOn, fieldComponentProps, fromDateInput, loadOptions, missingDeps, schemaToFormSpec, sortByDependency, sourceFilters, resolveSource, resolveSpec, missingFilters, toDateInput,
 } from "../core/form";
 import { currentStep } from "../core/wizard";
+import { dependencyGraph } from "../core/graph";
 import type { FormFieldSpec, FormSpec, McpToolMeta, OptionSource, ToolRequest } from "../core/types";
 
 const tool = (name: string, params: string[]): McpToolMeta => ({
@@ -247,9 +248,51 @@ describe("source filters", () => {
     expect(sourceFilters(spec.fields[1].source!).map((f) => f.name)).toEqual(["region"]);
     const prefilled = resolveSpec({ tool: "x", fields: [{ name: "customer", type: "select", source: bare }] }, { business_id: 4 });
     expect(prefilled.fields[0].source!.params).toEqual({ business_id: "$.business_id" });
-    // An optional, non-id sibling (region) is not wired implicitly.
+    // Unscoped: the form asks for business_id itself, above the picker; an optional,
+    // non-id sibling (region) is not wired implicitly.
     const regional = resolveSpec({ tool: "x", fields: [{ name: "customer", type: "select", source: bare }, { name: "region", type: "text" }] });
-    expect(regional.fields[0].source!.params).toBeUndefined();
+    expect(regional.fields.map((f) => [f.name, !!f.required])).toEqual([["business_id", true], ["customer", false], ["region", false]]);
+    expect(regional.fields[1].source!.params).toEqual({ business_id: "$.business_id" });
+  });
+
+  it("builds the dependency graph from x-source and id-like names", async () => {
+    const t = (name: string, method: string, path: string, properties: McpToolMeta["inputSchema"]["properties"] = {}): McpToolMeta =>
+      ({ name, description: "", _meta: { method, path }, inputSchema: { type: "object", properties } });
+    const tools = [
+      t("listCustomers", "GET", "/customers"),
+      t("get_customer", "GET", "/customers/{customer_id}", { customer_id: { type: "integer" } }),
+      t("search_warehouses", "GET", "/warehouses"),
+      t("order_lines", "GET", "/orders/{order_id}/order-lines", { order_id: { type: "integer" } }),
+      t("delete_customer", "DELETE", "/customers/{id}"),
+      t("get_warehouse", "GET", "/warehouses/{id}"), // a single-row get, even by name
+      t("create_refund", "POST", "/refunds", {
+        customer_id: { type: "integer" },
+        warehouse_ids: { type: "array", items: { type: "integer" } },
+        order_line_id: { type: "integer" },
+        reason: { type: "string", "x-source": { tool: "list_reasons", label: "text" } },
+        paid: { type: "string" }, // not "pa" + id
+        tax_id: { type: "string" },
+      }),
+    ];
+    await configureMcpCore({ tools, views: {}, flows: {}, transport: async () => [] });
+    const deps = dependencyGraph()["create_refund"].map((d) => [d.param, d.source.tool, d.inferred]);
+    expect(deps).toEqual([
+      ["customer_id", "listCustomers", true], // by name; never the write or the single-row get
+      ["warehouse_ids", "search_warehouses", true],
+      ["order_line_id", "order_lines", true], // by its collection path
+      ["reason", "list_reasons", false],
+    ]); // tax_id: no tool lists taxes
+    expect(dependencyGraph()["get_customer"]).toEqual([
+      { param: "customer_id", inferred: true, source: { tool: "listCustomers", value: "id", label: "" } },
+    ]);
+    // A schema-built form gets pickers for them, labelled from each row's name/title/…
+    const form = schemaToFormSpec(tools.find((x) => x.name === "create_refund")!);
+    expect(form.fields.find((f) => f.name === "warehouse_ids")?.type).toBe("multiselect");
+
+    // strictSources: x-source only.
+    await configureMcpCore({ tools, views: {}, flows: {}, transport: async () => [], strictSources: true });
+    expect(dependencyGraph()["create_refund"].map((d) => d.param)).toEqual(["reason"]);
+    expect(schemaToFormSpec(tools.find((x) => x.name === "create_refund")!).fields.find((f) => f.name === "customer_id")?.type).toBe("integer");
   });
 
   it("converts date inputs: dates as-is, datetimes between local input and ISO", () => {

@@ -35,6 +35,7 @@ export function configureMcpCore(cfg: CoreInput): Promise<{ failed: string[] }> 
     stripPathPrefix: cfg.stripPathPrefix ?? "",
     keepResultsLocal: cfg.keepResultsLocal ?? false,
     allowMidFlowWrites: cfg.allowMidFlowWrites ?? [],
+    strictSources: cfg.strictSources ?? false,
     auth: cfg.auth,
     transport: cfg.transport,
   };
@@ -109,6 +110,16 @@ function own<T>(map: Record<string, T> | null, key: string): T | undefined {
 
 export function loadMcpTools(): Promise<McpToolMeta[]> {
   return load(_tools, getCoreConfig().tools, "tools", []);
+}
+
+/** Whether only x-source links params to their source tools (no matching by name). */
+export function strictSources(): boolean {
+  return _config?.strictSources ?? false;
+}
+
+/** The tools loaded so far (sync); empty before configureMcpCore's load finishes. */
+export function loadedMcpTools(): McpToolMeta[] {
+  return _tools.value ?? [];
 }
 
 export function getMcpToolByName(name: string): McpToolMeta | undefined {

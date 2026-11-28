@@ -7,30 +7,30 @@
 import { extractList, resolveRef } from "./display";
 import { getMcpToolByName, isReadOnlyTool, loadMcpTools } from "./config";
 import { executeTool } from "./executor";
+import { paramSource } from "./graph";
 import type { FieldComponentProps, FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
 
 type ParamSchema = McpToolMeta["inputSchema"]["properties"][string];
 
 const enumOptions = (values: unknown[]): FormOption[] => values.map((value) => ({ value, label: String(value) }));
 
-/** One param's field: x-source → picker, enum → select, else by JSON type. */
-function paramField(name: string, prop: ParamSchema, required: boolean): FormFieldSpec {
+/**
+ * One param of `owner`'s: a picker when something supplies it (x-source, or a list tool
+ * the dependency graph matches by name), enum → select, else by JSON type.
+ */
+function paramField(owner: string, name: string, prop: ParamSchema, required: boolean): FormFieldSpec {
   const field: FormFieldSpec = { name, type: "text", required };
   if (typeof prop.title === "string") field.label = prop.title;
   if (prop.description) field.description = prop.description;
   if (prop.default !== undefined) field.default = prop.default;
   const isArray = prop.type === "array";
-  const xs = prop["x-source"];
   const choices = isArray ? prop.items?.enum : prop.enum;
-  if (xs?.tool) {
+  const supplied = paramSource(owner, name, prop);
+  if (supplied) {
     field.type = isArray ? "multiselect" : "select";
     // Without the LLM to pick fields, assume rows carry `id`; set `label` in x-source
     // (a field or "{a} · {b}" template) to show something readable.
-    const value = xs.value ?? "id";
-    field.source = {
-      tool: xs.tool, value, label: xs.label ?? value,
-      search: xs.search, params: xs.params, list: xs.list, paging: xs.paging, filters: xs.filters,
-    };
+    field.source = supplied.source;
   } else if (Array.isArray(choices) && choices.length > 0) {
     field.type = isArray ? "multiselect" : "select";
     field.options = enumOptions(choices);
@@ -54,7 +54,7 @@ export function schemaToFormSpec(tool: McpToolMeta): FormSpec {
   return {
     tool: tool.name,
     fields: sortByDependency(
-      Object.entries(properties).map(([name, prop]) => paramField(name, prop, required.has(name))),
+      Object.entries(properties).map(([name, prop]) => paramField(tool.name, name, prop, required.has(name))),
     ),
   };
 }
@@ -75,7 +75,7 @@ export function sourceFilters(source: OptionSource): FormFieldSpec[] {
   const required = new Set(tool.inputSchema?.required ?? []);
   return Object.entries(tool.inputSchema?.properties ?? {})
     .filter(([name]) => (explicit ? explicit.includes(name) : !taken.has(name)))
-    .map(([name, prop]) => paramField(name, prop, required.has(name)))
+    .map(([name, prop]) => paramField(source.tool, name, prop, required.has(name)))
     // A JSON box is no way to narrow a list; name such a param in `filters` to show it anyway.
     .filter((field) => explicit || field.required || field.type !== "json")
     // Required ones (an unwired business_id…) first: the list waits for them.
@@ -131,14 +131,40 @@ export function resolveSource(source: OptionSource, scope: string[] = [], self?:
   return out;
 }
 
-/** `spec` with every source resolved against its form (see resolveSource); adapters call this. */
+/**
+ * `spec` arranged by the dependency graph; adapters call this. A picker whose tool
+ * requires a param the form doesn't hold gets that param as a field of its own, placed
+ * above it, and so on up the chain: a refund's order picker over `list_orders(customer_id)`
+ * over `list_customers(business_id)` asks business, then customer, then order. Each
+ * source is then resolved against the form (see resolveSource).
+ */
 export function resolveSpec(spec: FormSpec, initial: Record<string, unknown> = {}): FormSpec {
   if (!spec.fields.some((field) => field.source)) return spec;
-  const scope = [...spec.fields.map((field) => field.name), ...Object.keys(initial)];
-  const fields = spec.fields.map((field) =>
+  const all = [...spec.fields];
+  const held = (name: string) => all.some((field) => field.name === name) || Object.hasOwn(initial, name);
+  // `all` grows while walked, so ancestors' own requirements are added too; `held` stops cycles.
+  for (let i = 0; i < all.length; i++) {
+    const { source, name: self, label } = all[i];
+    const tool = source && getMcpToolByName(source.tool);
+    if (!source || !tool) continue;
+    const own = resolveSource(source, [], self); // search/paging params are the picker's own
+    const taken = new Set([own.search, own.paging && own.paging.param, own.paging && own.paging.sizeParam]);
+    for (const name of tool.inputSchema?.required ?? []) {
+      const prop = tool.inputSchema.properties?.[name];
+      if (!prop || name === self || taken.has(name) || source.params?.[name] !== undefined || held(name)) continue;
+      all.push({ ...paramField(source.tool, name, prop, true), description: `Needed to list ${label ?? self}` });
+    }
+  }
+  const scope = [...all.map((field) => field.name), ...Object.keys(initial)];
+  const fields = all.map((field) =>
     field.source ? { ...field, source: resolveSource(field.source, scope, field.name) } : field,
   );
   return { ...spec, fields: sortByDependency(fields) };
+}
+
+/** True when `source`'s tool requires its search param: nothing lists until the user types. */
+export function searchRequired(source: OptionSource): boolean {
+  return !!source.search && !!getMcpToolByName(source.tool)?.inputSchema?.required?.includes(source.search);
 }
 
 /** Required filters still blank: the picker asks for these before listing anything. */
@@ -221,6 +247,13 @@ function get(value: unknown, path: string): unknown {
   return resolveRef(`$.${path}`, value as Record<string, unknown>);
 }
 
+// ponytail: guesses a row's label from common keys when the source names none; set `label` when it guesses wrong.
+const LABEL_KEYS = ["label", "name", "title", "display_name", "full_name", "email", "number", "code", "sku", "id"];
+function rowLabel(row: Record<string, unknown>): string {
+  const key = LABEL_KEYS.find((k) => row[k] != null && row[k] !== "");
+  return key ? String(row[key]) : JSON.stringify(row);
+}
+
 /** "name" → row.name; "{sku} · {customer.name}" → filled template. */
 function formatLabel(label: string, row: Record<string, unknown>): string {
   if (!label.includes("{")) return String(get(row, label) ?? "");
@@ -271,7 +304,7 @@ export async function loadOptions(
   const options = list.map((item) => {
     if (item == null || typeof item !== "object") return { value: item, label: String(item) };
     const row = item as Record<string, unknown>;
-    return { value: get(row, source.value), label: formatLabel(source.label, row) };
+    return { value: get(row, source.value), label: (source.label && formatLabel(source.label, row)) || rowLabel(row) };
   });
   const hasMore = !!paging && (paging.size ? list.length >= paging.size : list.length > 0);
   return { options, hasMore };

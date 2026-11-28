@@ -404,24 +404,48 @@ describe("ToolForm", () => {
     expect(queries.at(-1)).toEqual({ status: "open", since: "2026-11-01" });
   });
 
-  it("asks for an unscoped required param before listing", async () => {
+  it("waits for search text when the source tool requires it", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
-      name: "customers",
-      inputSchema: { type: "object", required: ["business_id"], properties: { business_id: { type: "integer" }, q: { type: "string" } } },
-      _meta: { method: "GET", path: "/customers" },
+      name: "search_orders", _meta: { method: "GET", path: "/orders" },
+      inputSchema: { type: "object", required: ["q"], properties: { q: { type: "string" } } },
     }] })));
     const queries: Record<string, unknown>[] = [];
     await configureMcpCore({ transport: async (request) => (queries.push(request.query), [{ id: 1 }]) });
-    const spec: FormSpec = { tool: "save", fields: [{ name: "customer", type: "select", source: { tool: "customers", value: "id", label: "id" } }] };
+    const spec: FormSpec = { tool: "save", fields: [{ name: "order", type: "select", source: { tool: "search_orders", value: "id", label: "id" } }] };
     await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(queries).toEqual([]);
-    expect(container.textContent).toContain("Choose business_id to list options");
-    expect(container.querySelector('input[type="search"]')).not.toBeNull(); // q inferred as search
-
-    await change(container.querySelector('fieldset[aria-label="Filter customer"] input[type="number"]')!, "4");
+    expect(container.textContent).toContain("Type to search");
+    await change(container.querySelector('input[type="search"]')!, "SO-1");
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(queries).toEqual([{ business_id: 4 }]);
+    expect(queries).toEqual([{ q: "SO-1" }]);
+  });
+
+  it("asks up the dependency chain first: business, then customer, then order", async () => {
+    const list = (name: string, required: string[] = []) => ({
+      name, _meta: { method: "GET", path: `/${name}` },
+      inputSchema: { type: "object", required, properties: Object.fromEntries(required.map((p) => [p, { type: "integer" }])) },
+    });
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [
+      list("list_businesses"), list("list_customers", ["business_id"]), list("list_orders", ["customer_id"]),
+    ] })));
+    const paths: string[] = [];
+    await configureMcpCore({ transport: async (request) => (paths.push(`${request.path} ${JSON.stringify(request.query)}`), [{ id: 1, name: "one" }]) });
+    // The model only asked for an order; the graph adds what listing orders needs.
+    const spec: FormSpec = { tool: "save", fields: [{ name: "order", type: "select", source: { tool: "list_orders", value: "id", label: "id" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect([...container.querySelectorAll("legend")].map((l) => l.textContent)).toEqual(["business_id *", "customer_id *", "order"]);
+    expect(paths).toEqual(["/list_businesses {}"]);
+
+    const pickFirst = async (index: number) => {
+      await click(container.querySelectorAll("form > fieldset")[index].querySelector('input[type="radio"]')!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    };
+    await pickFirst(0);
+    expect(paths.at(-1)).toBe('/list_customers {"business_id":1}');
+    await pickFirst(1);
+    expect(paths.at(-1)).toBe('/list_orders {"customer_id":1}');
   });
 });
 

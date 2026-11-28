@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { dependsOn, loadOptions, missingDeps, missingFilters, sourceFilters } from "../../core/form";
+import { dependsOn, loadOptions, missingDeps, missingFilters, searchRequired, sourceFilters } from "../../core/form";
 import type { FormOption } from "../../core/types";
 import { JsonInput, PlainInput, type FieldProps } from "./inputs";
 
@@ -42,9 +42,11 @@ export function OptionPicker({
   const hasFilter = Object.values(filterValues).some((v) => v !== undefined);
   // e.g. the business to list customers of, when the form doesn't already say
   const asking = missingFilters(filters, filterValues);
+  const typeFirst = !!source && searchRequired(source) && !search.trim();
+  const blocked = asking.length > 0 || typeFirst;
 
   const fetchPage = async (nextPage: number) => {
-    if (!source || missing.length > 0 || asking.length > 0) return;
+    if (!source || missing.length > 0 || blocked) return;
     const id = ++request.current;
     inFlight.current?.abort();
     const controller = new AbortController();
@@ -82,7 +84,7 @@ export function OptionPicker({
     setPage(1);
     setHasMore(false);
     setError(null);
-    setLoading(missing.length === 0 && asking.length === 0);
+    setLoading(missing.length === 0 && !blocked);
     // shortcut: fixed 300ms search debounce; expose it only if a host needs tuning.
     const timer = setTimeout(() => void fetchPage(1), search || hasFilter ? 300 : 0);
     return () => {
@@ -171,7 +173,8 @@ export function OptionPicker({
                 </li>
               ))}
             </ul>
-            {!loading && asking.length === 0 && visible.length === 0 && <p>No matches</p>}
+            {typeFirst && asking.length === 0 && <p>Type to search</p>}
+            {!loading && !blocked && visible.length === 0 && <p>No matches</p>}
             {loading && <p>Loading…</p>}
             {more && !loading && (
               <button type="button" onClick={loadMore}>

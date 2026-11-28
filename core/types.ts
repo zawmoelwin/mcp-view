@@ -343,6 +343,12 @@ export type CoreConfig = {
    * allow this itself, an injected prompt could slip a write into the middle.
    */
   allowMidFlowWrites: string[];
+  /**
+   * Only `x-source` links params to the tools that supply them (default false). When
+   * false, an id-like param without one (`customer_id`) is also matched by name to a
+   * read-only list tool (`list_customers`, `GET /customers`). See dependencyGraph().
+   */
+  strictSources: boolean;
   /** Optional per-call authentication that returns final headers and body. */
   auth?: AuthProvider;
   transport: Transport;

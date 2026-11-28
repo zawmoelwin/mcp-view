@@ -22,6 +22,9 @@ import {
   isDone,
   isFlowTool,
   isReadOnlyTool,
+  loadOptions,
+  resolveSpec,
+  searchRequired,
   getMcpToolByName,
   getViewEntry,
   loadMcpTools,
@@ -190,15 +193,20 @@ function viewFor(toolName, result) {
 }
 
 /** Fill a FormSpec the way a user would: prefills, then the first option / a literal. */
-function fillForm(spec, initial) {
+async function fillForm(spec, initial) {
   const values = { ...initial };
-  for (const field of spec.fields) {
+  // In dependency order, so each picker lists with the values chosen above it.
+  for (const field of resolveSpec(spec, initial).fields) {
     if (values[field.name] !== undefined) continue;
-    if (field.options?.length) values[field.name] = field.options[0].value;
+    if (field.source) {
+      const search = searchRequired(field.source) ? "1" : ""; // a user types something first
+      const { options } = await loadOptions(field.source, values, { search });
+      const first = options[0]?.value;
+      values[field.name] = field.type === "multiselect" ? [first] : first;
+    } else if (field.options?.length) values[field.name] = field.options[0].value;
     else if (field.type === "boolean") values[field.name] = true;
     else if (field.type === "number") values[field.name] = 19.9;
     else if (field.type === "integer") values[field.name] = 123;
-    else if (field.type === "select") values[field.name] = "damaged";
     else values[field.name] = "demo";
   }
   return values;
@@ -217,7 +225,7 @@ async function runStep(step) {
     return { input: step.inputs, result };
   }
   const spec = step.form ?? schemaToFormSpec(getMcpToolByName(step.toolName));
-  const values = fillForm(spec, step.inputs);
+  const values = await fillForm(spec, step.inputs);
   console.log(`    form submits: ${json(values)}`);
   const result = await executeTool(spec.tool, values, { idempotencyKey: newIdempotencyKey() });
   console.log(`    executeTool → ${json(result)}`);
@@ -304,7 +312,7 @@ line("5. chip: write → form  (schemaToFormSpec + ToolForm)");
       }${field.source ? ` x-source=${json(field.source)}` : ""}`,
     );
   }
-  const values = fillForm(spec, { order_id: 123 });
+  const values = await fillForm(spec, { order_id: 123 });
   const result = await executeTool(spec.tool, values, { idempotencyKey: newIdempotencyKey() });
   console.log(`  executeTool → ${json(result)}`);
   console.log(`  view: ${viewFor(spec.tool, result)}`);

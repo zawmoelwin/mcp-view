@@ -234,9 +234,53 @@ the ones to show in `filters`.
 a required or `*_id` param that the form already holds (a field, or a prefilled value
 such as the wizard's `business_id`), the picker sends it and waits for it, as if
 `params: { "business_id": "$.business_id" }` were written. A required param the form
-doesn't hold becomes a required filter, shown first: a customer lookup in a form with
-no business shows the business filter and "Choose business_id to list options", and
-lists nothing until it's set. Explicit `params` always win.
+doesn't hold is added to the form as a field of its own, above the picker that needs it,
+and so on up the chain (next section). Explicit `params` always win. A source tool that
+requires its search param (`search_orders(q)`) lists nothing until the user types.
+
+**The dependency graph.** `dependencyGraph()` maps every loaded tool to the tools that
+supply its params. Forms and wizard steps use it two ways:
+
+- **Pickers for params.** A schema-built form (a plain `{ tool_name }` call, a wizard
+  step) gives each supplied param a picker over its source tool.
+- **Asking in order.** A refund needs an order; `list_orders` requires `customer_id`;
+  `list_customers` requires `business_id`. The refund form shows business, then
+  customer, then order, each picker listing within the one above it. Changing the
+  business clears the customer and order. Fields added this way only scope the pickers;
+  `executeTool` sends the final tool just the params it declares.
+
+```ts
+dependencyGraph()["create_order_refund"];
+// [{ param: "order_id", source: { tool: "search_orders", value: "id", label: "" }, inferred: true },
+//  { param: "reason", source: { tool: "list_refund_reasons", ... }, inferred: false }]
+```
+
+**What is declared and what is inferred.** Everything above follows the tool
+definitions, except where a definition leaves something out and the framework fills it
+in from param names:
+
+| Behaviour | From | Turn off / override |
+|---|---|---|
+| Picker for a param with `x-source` | Declared | — |
+| Filters: the source tool's other params, typed from its schema | Declared | `filters: [...]` or `false` |
+| Asking first for what a source tool requires (business → customer → order) | Declared (`required` + `x-source`) | `params` wiring |
+| Waiting for typed text when the source tool requires its search param | Declared | — |
+| **A.** Picker for an id-like param without `x-source`: `customer_id` → a read-only tool listing customers, by name (`list_customers`, `searchCustomers`, `customers`) or collection path (`GET /customers`; never `/customers/{id}` or a tool taking `customer_id` itself). Marked `inferred: true` | Inferred | `strictSources: true` |
+| **B.** `search` / `paging` when `x-source` omits them: `q`/`query`/`search`/`keyword(s)`/`term`; `page`/`page_no` or `offset`/`skip` + `limit`/`per_page`/`page_size` | Inferred | Set them, or `false` |
+| **C.** Sending a form value to a source tool param of the same name: required params, and optional `*_id` params | Inferred for optional `*_id` | Set `params` |
+| **D.** Row labels when the source sets no `label`: the row's `label`, `name`, `title`, `display_name`, `full_name`, `email`, `number`, `code`, `sku` or `id` | Inferred (display only) | Set `label` |
+
+Explicit `x-source` keys always win over inference. To link params only through
+`x-source`, set the host flag; ids without one stay plain inputs:
+
+```ts
+configureMcpCore({ transport, strictSources: true });
+```
+
+Use strict mode when tool names don't follow one convention (`owner_id` that lists
+users, two tools both listing orders), or when every link must be reviewable in
+`mcp-tools.json`. In the default mode, check `dependencyGraph()` once against your
+tools: each `inferred: true` entry is a guess you can confirm or replace with `x-source`.
 
 **3. Preserve the metadata during tool generation.** Resolve schema references before
 copying each input property, retain `x-source`, enums, array item types, and required
@@ -459,6 +503,9 @@ const setup = configureMcpCore({
   flows:  "/mcp-flows.json",
   // Optional: strip this leading prefix from tool paths (our apiRequest already adds it).
   stripPathPrefix: "/api/v1",
+  // Optional: link params to their pickers only through x-source, never by name
+  // (see "What is declared and what is inferred").
+  strictSources: false,
   // The core has no HTTP client — the app injects one:
   transport: ({ method, path, query, body, headers, idempotencyKey }: ToolRequest) => {
     const sp = new URLSearchParams();
@@ -1115,7 +1162,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
