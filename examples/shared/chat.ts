@@ -39,7 +39,7 @@ export const CHIPS: { label: string; text: string; turn: Turn }[] = [
     // "Load more", status and date filters), then their orders in the host's TagPicker.
     turn: { reply: "Pick who to notify; each list narrows the next.", intent: { tool_name: "send_customer_notice" } } },
   { label: "flow with Back", text: "change the carrier on order 124",
-    turn: { reply: "Pick a line, then a carrier. Back takes you to the line again.",
+    turn: { reply: "Pick the lines, then a carrier. Back takes you to the lines again.",
       intent: { tool_name: "update_order_carrier", params: { order_id: 124 } } } },
   { label: "flow → form", text: "refund order 125",
     turn: { reply: "Here's order 125; confirm the refund below.", intent: { tool_name: "refund_order", params: { order_id: 125 } } } },

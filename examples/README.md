@@ -43,7 +43,7 @@ Each chip sends a fixed intent, so every feature can be tried without a model:
 | no results | `search_orders` | `when: "empty"` picks the `empty` display |
 | write → form | `create_order_refund` | A form built from the schema; `reason` is a picker over `list_refund_reasons`; Submit asks to confirm |
 | pickers: business → customer → orders | `send_customer_notice` | See below |
-| flow with Back | flow `update_order_carrier` | Loads the order, pick a line, carriers are quoted, pick one, confirm. **Back** returns to the line with the pick kept |
+| flow with Back | flow `update_order_carrier` | Loads the order, pick lines, carriers are quoted for them, pick one, confirm. **Back** returns to the lines with the picks kept |
 | flow → form | flow `refund_order` | Shows the order, then the refund form |
 | model procedure | `{ procedure: [...] }` | A search, then the carrier form; the order is a picker over `search_orders` |
 | refused procedure | `{ procedure: [...] }` | Writes before its last step, so it's refused |

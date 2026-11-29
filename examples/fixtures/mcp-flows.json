@@ -4,7 +4,7 @@
       "label": "Update Order Carrier",
       "icon": "Truck",
       "group": "daily_operations",
-      "description": "Look up an order, pick a line, quote carriers, apply.",
+      "description": "Look up an order, pick lines, quote carriers, apply.",
       "params": {
         "properties": {
           "order_id": {
@@ -31,7 +31,7 @@
           "id": "line",
           "kind": "select",
           "from": "$.order.result.lines",
-          "selectMode": "single",
+          "selectMode": "multi",
           "nextLabel": "Find carriers"
         },
         {

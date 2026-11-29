@@ -86,12 +86,10 @@ function viewFor(toolName, result) {
   const rendered = REGISTERED.has(wanted)
     ? `${spec.component ? "component" : "display"} "${wanted}"`
     : `${wanted ?? "(no spec)"} → RawJsonView (nothing registered under that name)`;
-  const actions = spec.config?.actions;
   return [
     rendered,
     matched ? `matched when="${matched.when}"` : null,
     spec.config ? `config=${json(spec.config)}` : null,
-    actions ? `config.actions=${json(actions)} → no adapter renders it` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -120,7 +118,8 @@ async function fillForm(spec, initial) {
 /** Run one step the way an adapter would: autoRun, pick, or form. */
 async function runStep(step) {
   if (step.kind === "select") {
-    const chosen = step.selectFrom[0];
+    const first = step.selectFrom[0];
+    const chosen = step.selectMode === "multi" ? [first] : first;
     console.log(`    user picks: ${json(chosen)}`);
     return { selection: chosen };
   }

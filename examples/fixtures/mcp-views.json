@@ -4,15 +4,7 @@
     "get_order": {
       "component": "OrderDetailToolView",
       "config": {
-        "title": "Order",
-        "actions": [
-          {
-            "label": "Refund this order",
-            "intent": {
-              "tool_name": "create_order_refund"
-            }
-          }
-        ]
+        "title": "Order"
       }
     },
     "search_orders": {

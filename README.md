@@ -412,7 +412,7 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
       "label": "Update Order Carrier",
       "icon": "Truck",
       "group": "daily_operations",
-      "description": "Look up an order, pick a line, quote carriers, apply.",
+      "description": "Look up an order, pick lines, quote carriers, apply.",
       "params": {                                   // entry params the LLM/user supply
         "properties": { "order_id": { "type": "integer" } },
         "required": ["order_id"]
@@ -423,7 +423,7 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
           "view": "OrderDetailToolView", "nextLabel": "Select line" },
 
         { "id": "line", "kind": "select", "from": "$.order.result.lines",
-          "selectMode": "single", "nextLabel": "Find carriers" },
+          "selectMode": "multi", "nextLabel": "Find carriers" },
 
         { "id": "quote", "kind": "tool", "tool": "create_orders_rate-quote",
           "inputs": { "warehouse_id": "$.order.result.warehouse_id",
@@ -435,7 +435,7 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
           "selectMode": "single", "nextLabel": "Apply" },
 
         { "id": "apply", "kind": "tool", "tool": "update_orders_carrier",
-          "inputs": { "order_id": "$.order.result.id", "carrier": "$.carrier.selection" },
+          "inputs": { "order_id": "$.order.result.id", "carrier": "$.carrier.selection.carrier" },
           "view": "OrderDetailToolView", "submitLabel": "Update Carrier" }
       ]
     }
