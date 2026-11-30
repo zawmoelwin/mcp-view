@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   advanceWith,
   buildWizard,
+  claimWizard,
   currentStep,
   executeTool,
   goBack,
@@ -44,6 +45,9 @@ export function WizardRunner({ intent, onDone }: WizardRunnerProps) {
 
 function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: WizardState) => void }) {
   const [state, setState] = useState(initial);
+  const [superseded, setSuperseded] = useState(false);
+  // A newer runner means the user moved on: freeze this one if it's unfinished.
+  useEffect(() => claimWizard(() => setSuperseded(true)), []);
   // Advance from the latest state, so a late result can't apply to a step it doesn't belong to.
   const latest = useRef(state);
   const done = useRef(onDone);
@@ -99,8 +103,12 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step?.stepId, retries]);
 
+  // Frozen, not removed: what the user saw stays on screen. A request already in flight
+  // still lands (aborting a write midway would leave its outcome unknown).
+  const frozen = superseded && step !== null;
   return (
-    <div aria-busy={auto.pending}>
+    <fieldset disabled={frozen} aria-busy={auto.pending} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {frozen && <p role="status">Closed: a newer request replaced this one.</p>}
       {state.flow.steps.map(({ id, tool, view }) => {
         const entry = state.context[id];
         if (!tool || entry?.result === undefined) return null;
@@ -137,7 +145,7 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
           Back
         </button>
       )}
-    </div>
+    </fieldset>
   );
 }
 

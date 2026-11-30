@@ -41,6 +41,7 @@ export {
   advanceWith,
   goBack,
   previousPick,
+  claimWizard,
   resolveStepInputs,
   isDone,
 } from "./wizard";

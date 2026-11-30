@@ -45,6 +45,7 @@ Each chip sends a fixed intent, so every feature can be tried without a model:
 | pickers: business → customer → orders | `send_customer_notice` | See below |
 | flow with Back | flow `update_order_carrier` | Loads the order, pick lines, carriers are quoted for them, pick one, confirm. **Back** returns to the lines with the picks kept |
 | flow → form | flow `refund_order` | Shows the order, then the refund form |
+| flow: search → pick → refund | flow `refund_from_search` | Searches orders, the user picks one, then the refund form for that order. Several tools composed as one call |
 | model procedure | `{ procedure: [...] }` | A search, then the carrier form; the order is a picker over `search_orders` |
 | refused procedure | `{ procedure: [...] }` | Writes before its last step, so it's refused |
 
@@ -78,7 +79,9 @@ in `shared/chat.ts`:
 2. A `tool_use` from Claude becomes `{ tool_name: name, params: input }`, and the chat
    renders it with `WizardRunner`. The model may leave params out: the form asks for them.
 3. `onDone` sends `resultForModel(state.context)` back as the `tool_result`, and Claude
-   replies. If the user types something else first, the open call gets an error result.
+   replies. If the user types something else first, the open call gets an error result;
+   if they then finish that wizard anyway, Claude gets a note with its result. A new tool
+   call freezes the older unfinished wizards (the library does that by itself).
 
 ## The driver
 

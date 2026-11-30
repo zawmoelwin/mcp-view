@@ -43,6 +43,10 @@ export const CHIPS: { label: string; text: string; turn: Turn }[] = [
       intent: { tool_name: "update_order_carrier", params: { order_id: 124 } } } },
   { label: "flow → form", text: "refund order 125",
     turn: { reply: "Here's order 125; confirm the refund below.", intent: { tool_name: "refund_order", params: { order_id: 125 } } } },
+  { label: "flow: search → pick → refund", text: "refund a widget order",
+    // Several tools composed in mcp-flows.json: the search's rows feed the picker, the
+    // picked row's id feeds the refund. One tool call, so one wizard.
+    turn: { reply: "Pick the order to refund.", intent: { tool_name: "refund_from_search", params: { q: "widget" } } } },
   { label: "model procedure", text: "search orders, then change a carrier",
     turn: { reply: "Searching, then you confirm the carrier change.", intent: { procedure: [
       { tool: "search_orders", inputs: { q: "widget" } },
@@ -102,12 +106,27 @@ export function createChat() {
   let model: string | null = null;
   let tools: Anthropic.Tool[] = [];
   // The conversation as the Messages API sees it. Assistant turns go back unchanged
-  // (thinking and fallback blocks included); each tool call gets exactly one result.
+  // (thinking and fallback blocks included); each tool call gets exactly one result, and
+  // all results for one assistant turn go back together in the next user message.
   const history: Message[] = [];
-  let openToolUse: string | null = null;
+  const openToolUses = new Set<string>();
+  // Calls answered as abandoned whose wizard is still live (the user only typed): if the
+  // user finishes one anyway, its write happened, so the model is told in a note.
+  const abandoned = new Set<string>();
+  // The next user message: tool results first (the API wants them before any text), then notes.
+  const results: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const notes: Anthropic.Beta.BetaContentBlockParam[] = [];
+  let busy = false;
+
+  // Send what's waiting once no call is open and no request is in flight.
+  function flush() {
+    if (busy || openToolUses.size > 0 || results.length + notes.length === 0) return;
+    void ask([...results.splice(0), ...notes.splice(0)]);
+  }
 
   async function ask(content: Anthropic.Beta.BetaContentBlockParam[]) {
     history.push({ role: "user", content });
+    busy = true;
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -126,13 +145,16 @@ export function createChat() {
       for (const block of message.content) {
         if (block.type === "text" && block.text.trim()) add({ role: "assistant", text: block.text });
         if (block.type === "tool_use") {
-          openToolUse = block.id;
+          openToolUses.add(block.id);
           add({ role: "wizard", intent: { tool_name: block.name, params: block.input as Record<string, unknown> }, toolUseId: block.id });
         }
       }
     } catch (error) {
       history.pop();
       add({ role: "error", text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      busy = false;
+      flush();
     }
   }
 
@@ -164,12 +186,13 @@ export function createChat() {
         if (turn.intent) add({ role: "wizard", intent: turn.intent });
         return;
       }
-      const content: Anthropic.Beta.BetaContentBlockParam[] = [];
-      // A tool call the user left unfinished still needs its result before the next turn.
-      if (openToolUse) content.push({ type: "tool_result", tool_use_id: openToolUse, content: "The user moved on without finishing this.", is_error: true });
-      openToolUse = null;
-      content.push({ type: "text", text: trimmed });
-      void ask(content);
+      // Tool calls the user left unfinished still need their results before the next turn.
+      for (const id of openToolUses) {
+        results.push({ type: "tool_result", tool_use_id: id, content: "The user moved on without finishing this.", is_error: true });
+        abandoned.add(id);
+      }
+      openToolUses.clear();
+      void ask([...results.splice(0), ...notes.splice(0), { type: "text", text: trimmed }]);
     },
 
     /** <WizardRunner onDone>: hand the result to the model, which replies about it. */
@@ -178,11 +201,16 @@ export function createChat() {
         add({ role: "assistant", text: `Done: ${state.flow.label}.` });
         return;
       }
-      if (entry.toolUseId !== openToolUse) return; // already answered as abandoned
-      openToolUse = null;
       // resultForModel is undefined with keepResultsLocal: the model then only hears it's done.
-      const result = resultForModel(state.context) ?? "Done; the result is on the user's screen.";
-      void ask([{ type: "tool_result", tool_use_id: entry.toolUseId, content: JSON.stringify(result) }]);
+      const result = JSON.stringify(resultForModel(state.context) ?? "Done; the result is on the user's screen.");
+      if (openToolUses.delete(entry.toolUseId)) {
+        results.push({ type: "tool_result", tool_use_id: entry.toolUseId, content: result });
+      } else if (abandoned.delete(entry.toolUseId)) {
+        const name = "tool_name" in entry.intent ? entry.intent.tool_name : "earlier";
+        notes.push({ type: "text", text: `(The user went back and finished the ${name} call after all. Result: ${result})` });
+      } else return;
+      // Waits for the turn's other tool calls: the API wants all their results in one message.
+      flush();
     },
   };
 }

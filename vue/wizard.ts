@@ -3,10 +3,11 @@
  * Each step shows a form when it needs input, a picker for a select, and the result's
  * view once its tool has run. Mount one per tool call; a new intent needs a new key.
  */
-import { computed, defineComponent, h, onUnmounted, ref, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch, type PropType } from "vue";
 import {
   advanceWith,
   buildWizard,
+  claimWizard,
   currentStep,
   executeTool,
   goBack,
@@ -44,6 +45,11 @@ export const WizardRunner = defineComponent({
     // Form submits are cancelled on unmount (logout, user switch), so a late result can't land.
     const mounted = new AbortController();
     onUnmounted(() => mounted.abort());
+    // A newer runner means the user moved on: freeze this one if it's unfinished.
+    const superseded = ref(false);
+    let release = () => {};
+    onMounted(() => (release = claimWizard(() => (superseded.value = true))));
+    onUnmounted(() => release());
 
     // Advances from the latest state, so a late result can't apply to a step it doesn't belong to.
     const advance = (contribution: StepContribution, stepId: string) => {
@@ -114,7 +120,14 @@ export const WizardRunner = defineComponent({
       }
       const backButton = current?.canGoBack && !auto.value.pending &&
         h("button", { type: "button", onClick: () => back(current.stepId) }, "Back");
-      return h("div", { "aria-busy": auto.value.pending }, [...views, active, backButton]);
+      // Frozen, not removed: what the user saw stays on screen. A request already in flight
+      // still lands (aborting a write midway would leave its outcome unknown).
+      const frozen = superseded.value && current !== null;
+      return h(
+        "fieldset",
+        { disabled: frozen, "aria-busy": auto.value.pending, style: { border: 0, margin: 0, padding: 0, minWidth: 0 } },
+        [frozen && h("p", { role: "status" }, "Closed: a newer request replaced this one."), ...views, active, backButton],
+      );
     };
   },
 });

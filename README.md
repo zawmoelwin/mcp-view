@@ -1033,6 +1033,18 @@ the intent stay editable. A procedure that writes before its last step is refuse
 error in place of the wizard. `onDone` fires once, when the last step completes. The runner
 has no cancel button or chrome; render those around it.
 
+**Newest wins.** When a runner mounts, older unfinished runners freeze in place: their
+inputs and buttons are disabled and they say a newer request replaced them, so the user
+can't submit a form the chat has moved past. A request already in flight still completes.
+This needs no code from you. It assumes one live tool call at a time: turn off parallel
+tool use in your model call, and when a task needs several tools, have the model call a
+flow or a procedure instead.
+
+The runner can't see your chat, so if the user just types instead of finishing, it stays
+live. Close the call for the model (the API needs a result before the next message), and
+if `onDone` still fires later, tell the model: the write happened. Never drop a late
+`onDone`. `examples/shared/chat.ts` does both.
+
 **Back.** The whole wizard is built up front, and nothing changes data until the last
 step is sent, so the user can go back. A Back button returns to the previous step they
 answered, with their answer filled in (the form's values, or the picked row). Steps

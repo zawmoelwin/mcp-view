@@ -197,3 +197,20 @@ export function previousPick(step: StepDescriptor): number[] {
   const picked = new Set(picks.map((v) => safeStringify(v)));
   return (step.selectFrom ?? []).flatMap((item, index) => (picked.has(safeStringify(item)) ? [index] : []));
 }
+
+// Newest wizard wins: in a chat, a new tool call means the user moved on, so a runner
+// that mounts freezes the older unfinished ones. Hosts need no code for it.
+let newestWizard = 0;
+const claimListeners = new Set<(ticket: number) => void>();
+
+/**
+ * For WizardRunner implementations: claim the newest ticket when a runner mounts, and
+ * call `onSuperseded` once a newer runner claims one. Returns the unsubscribe function.
+ */
+export function claimWizard(onSuperseded: () => void): () => void {
+  const ticket = ++newestWizard;
+  claimListeners.forEach((listener) => listener(ticket));
+  const listener = (newer: number) => newer > ticket && onSuperseded();
+  claimListeners.add(listener);
+  return () => void claimListeners.delete(listener);
+}

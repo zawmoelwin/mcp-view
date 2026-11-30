@@ -168,6 +168,25 @@ describe("Vue WizardRunner", () => {
   });
 });
 
+describe("Vue WizardRunner superseding", () => {
+  it("freezes an unfinished runner when a newer one mounts", async () => {
+    await setup(() => ({ id: 7 }));
+    const shown = reactive([{ key: "a" }]);
+    mount(() => h("div", shown.map(({ key }) => h(WizardRunner, { key, intent: { tool_name: "get_order" } }))));
+    await settle();
+    const runners = () => [...container.querySelectorAll<HTMLFieldSetElement>("div > fieldset")];
+    expect(runners()[0].disabled).toBe(false);
+
+    shown.push({ key: "b" });
+    await settle();
+    const [older, newest] = runners();
+    expect(older.disabled).toBe(true);
+    expect(older.querySelector("input")!.matches(":disabled")).toBe(true);
+    expect(older.textContent).toContain("a newer request replaced this one");
+    expect(newest.disabled).toBe(false);
+  });
+});
+
 describe("McpView plugin", () => {
   it("registers the components globally and configures the views", async () => {
     await setup(() => ({ id: 7 }));

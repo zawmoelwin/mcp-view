@@ -105,6 +105,49 @@
           "submitLabel": "Refund order"
         }
       ]
+    },
+    "refund_from_search": {
+      "label": "Find and refund an order",
+      "icon": "Search",
+      "group": "daily_operations",
+      "description": "Search orders, pick one, then confirm its refund. Use when the user doesn't know the order id.",
+      "params": {
+        "properties": {
+          "q": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "steps": [
+        {
+          "id": "search",
+          "kind": "tool",
+          "tool": "search_orders",
+          "inputs": {
+            "q": "$.params.input.q"
+          },
+          "autoRun": true,
+          "nextLabel": "Pick an order"
+        },
+        {
+          "id": "order",
+          "kind": "select",
+          "from": "$.search.result",
+          "selectMode": "single",
+          "nextLabel": "Refund it"
+        },
+        {
+          "id": "refund",
+          "kind": "tool",
+          "tool": "create_order_refund",
+          "inputs": {
+            "order_id": "$.order.selection.id"
+          },
+          "view": "OrderDetailToolView",
+          "submitLabel": "Refund order"
+        }
+      ]
     }
   }
 }

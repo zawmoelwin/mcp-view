@@ -151,4 +151,19 @@ describe("WizardRunner", () => {
     await click(button("Confirm"));
     expect(calls.at(-1)).toMatchObject({ tool: "update_carrier", input: { order_id: 8, carrier: "UPS" } });
   });
+
+  it("freezes an unfinished runner when a newer one mounts", async () => {
+    await setup(() => ({ id: 7 }));
+    const first = <WizardRunner key="a" intent={{ tool_name: "get_order" }} />;
+    await act(async () => root.render(<>{first}</>));
+    const [older] = container.querySelectorAll<HTMLFieldSetElement>(":scope > fieldset");
+    expect(older.disabled).toBe(false);
+
+    await act(async () => root.render(<>{first}<WizardRunner key="c" intent={{ tool_name: "get_order" }} /></>));
+    const [frozen, newest] = container.querySelectorAll<HTMLFieldSetElement>(":scope > fieldset");
+    expect(frozen.disabled).toBe(true);
+    expect(frozen.querySelector("input")!.matches(":disabled")).toBe(true);
+    expect(frozen.textContent).toContain("a newer request replaced this one");
+    expect(newest.disabled).toBe(false);
+  });
 });

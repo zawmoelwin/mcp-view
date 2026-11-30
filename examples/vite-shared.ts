@@ -66,7 +66,8 @@ function claudeChat(): Plugin {
             fallbacks: "default",
             system: SYSTEM,
             tools,
-            // One tool call at a time: each becomes one wizard in the chat.
+            // One tool call at a time: each becomes one wizard, and a newer wizard freezes the
+            // older ones. A task that needs several tools is a flow or a procedure instead.
             tool_choice: { type: "auto", disable_parallel_tool_use: true },
             messages,
           });
