@@ -1172,6 +1172,48 @@ Mount one per tool call, keyed by it, like `WizardRunner`: a new intent needs a 
 component. In Vue, `useWizard` returns a reactive object; read its fields in the
 template or in `computed`.
 
+**Vue.** The same pieces and controller, in Vue syntax. `useWizard` goes in `setup()`;
+the controller is reactive, so its fields are read in the template:
+
+```vue
+<script setup lang="ts">
+import type { McpIntent } from "@zawmoelwin/mcp-view/core";
+import { ToolForm, useWizard } from "@zawmoelwin/mcp-view/vue";
+
+const props = defineProps<{ intent: McpIntent }>();
+const w = useWizard(props.intent, { onDone: (state) => { /* last step done */ } });
+</script>
+
+<template>
+  <Alert v-if="w.error">{{ w.error }}</Alert>
+  <MyCard v-else :disabled="w.frozen" :header="`Step ${w.state!.stepIndex + 1} of ${w.state!.flow.steps.length}`">
+    <component :is="r.View" v-for="r in w.results" :key="r.stepId"
+      :tool-name="r.toolName" :input="r.input" :result="r.result" :config="r.config" />
+    <Cards v-if="w.step?.kind === 'select'" :rows="w.step.selectFrom" :labels="w.step.selectLabels" @pick="w.pick" />
+    <ToolForm v-if="w.step?.form" :key="w.step.stepId" :spec="w.step.form"
+      :initial="{ ...w.step.inputs, ...w.step.previous?.input }"
+      :submit-label="w.step.action.label" @submit="w.submit" />
+    <Spinner v-if="w.loading" />
+    <Retry v-if="w.loadError" :message="w.loadError" @click="w.retry" />
+    <Button v-if="w.canGoBack" @click="w.back">Back</Button>
+  </MyCard>
+</template>
+```
+
+Replaced pieces work the same way, with Vue components. App-wide, in `main.ts`:
+
+```ts
+import StepFrame from "./wizard/StepFrame.vue";
+
+app.use(McpView, {
+  viewModules: import.meta.glob("./mcp-views/*.vue", { eager: true }),
+  wizard: { Frame: StepFrame },   // the example: a "step 2 of 5" header
+});
+```
+
+Per runner, the same `components` prop:
+`<McpWizardRunner :components="{ SelectStep: CarrierCards }" />`.
+
 To drive the steps yourself, or in another framework, use the core directly:
 
 ### Run a tool / flow from an LLM intent
@@ -1259,8 +1301,9 @@ UI should also prevent the second attempt by disabling controls from `state.pend
 and errors are also sent to `onChange`. Wrap the whole operation, including advancing
 wizard state, inside the action. Keep the controller for the lifetime of that form.
 
-React's `ToolForm` uses this controller internally. Vue provides `useSubmission(action)`
-for your own form markup, with the same `run` method and reactive `state`. For example:
+React's `ToolForm` uses this controller internally. Both React and Vue provide
+`useSubmission(action)` for your own form markup, with the same `run` method and
+reactive `state`. For example:
 
 ```vue
 <script setup lang="ts">
@@ -1326,8 +1369,9 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 - `<ToolForm spec initial? submitLabel? confirmWrites? allowResubmit? onSubmit />` — renders an LLM-built `FormSpec`
 - `<WizardRunner intent onDone? components? />` — runs a flow, procedure, form or single tool in place: forms where input is needed, views for results; `components` replaces pieces (`Frame`, `SelectStep`, `Form`, `Status`, `Back`)
 - `useWizard(intent, { onDone? })` → `WizardController` — the same wizard without markup (see "Customize the wizard")
+- `useSubmission(action)` → `{ state, run }` — the submission guard (created once, action always latest) for host-owned forms
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
-- types: `ToolViewProps` (incl. `config?`), `ViewComponent`
+- types: `ToolViewProps` (incl. `config?`), `ViewComponent`, `ToolFormProps`
 
 **`vue/`** (adapter)
 - `McpView` plugin — `app.use(McpView, cfg?)` registers `<McpToolForm>` / `<McpWizardRunner>` globally; `cfg` is passed to `configureMcpVue`
@@ -1335,6 +1379,7 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 - `ToolForm`, `WizardRunner` — same props as React's (`components` too); `onSubmit` / `onDone` can be bound as `@submit` / `@done`
 - `useWizard(intent, { onDone? })` → a reactive `WizardController`, for your own wizard markup
 - `useSubmission(action)` → `{ state, run }` — reactive pending/error state for host-owned forms
+- types: `ToolViewProps`, `ViewComponent`, `ToolFormProps`
 
 ---
 

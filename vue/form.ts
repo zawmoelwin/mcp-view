@@ -1,5 +1,5 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
-import { computed, defineComponent, h, ref, shallowRef, type PropType } from "vue";
+import { computed, defineComponent, h, ref, shallowRef, type ExtractPublicPropTypes, type PropType } from "vue";
 import { getMcpToolByName, isReadOnlyTool } from "../core/config";
 import { dependsOn, fieldComponentProps, resolveSpec } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
@@ -45,6 +45,8 @@ export const ToolForm = defineComponent({
       h(Form, { ...props, spec: resolveSpec(props.spec, props.initial), key: JSON.stringify([props.spec, props.initial]), submission, status: status.value, setStatus });
   },
 });
+
+export type ToolFormProps = ExtractPublicPropTypes<typeof toolFormProps>;
 
 const Form = defineComponent({
   props: {
