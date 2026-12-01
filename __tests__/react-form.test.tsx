@@ -404,6 +404,33 @@ describe("ToolForm", () => {
     expect(queries.at(-1)).toEqual({ status: "open", since: "2026-11-01" });
   });
 
+  it("a filter over a scoped source waits for its scope instead of sending a request without it", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [
+      { name: "orders", _meta: { method: "GET", path: "/orders" }, inputSchema: { type: "object", properties: {
+        customer_id: { type: "integer", "x-source": { tool: "customers", label: "name" } } } } },
+      { name: "customers", _meta: { method: "GET", path: "/customers" }, inputSchema: { type: "object", required: ["business_id"],
+        properties: { business_id: { type: "integer", enum: [1, 2] } } } },
+    ] })));
+    const requests: ToolRequest[] = [];
+    await configureMcpCore({ transport: async (request) => {
+      requests.push(request);
+      if (request.tool === "customers" && request.query.business_id == null) throw new Error("400 business_id is required");
+      return request.tool === "customers" ? [{ id: 7, name: "Ada" }] : [{ id: 1 }];
+    } });
+    const spec: FormSpec = { tool: "save", fields: [{ name: "order", type: "select", source: { tool: "orders", value: "id", label: "id" } }] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const filters = container.querySelector('fieldset[aria-label="Filter order"]')!;
+    expect(filters.textContent).toContain("Choose business_id first");
+    expect(requests.filter((r) => r.tool === "customers")).toEqual([]);
+
+    await click(filters.querySelector('input[type="radio"][name="business_id"]')!); // business 1
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(requests.filter((r) => r.tool === "customers").map((r) => r.query)).toEqual([{ business_id: 1 }]);
+    expect(filters.textContent).toContain("Ada");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears an optional single select back to unset; a filter's Clear lists unfiltered again", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
       name: "orders",
