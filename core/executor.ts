@@ -32,6 +32,31 @@ function separateParams(tool: McpToolMeta, input: Record<string, unknown>) {
   return { query, body };
 }
 
+/**
+ * A copy of a routed payload that a signer can change in place: plain objects and arrays
+ * are copied all the way down and Dates are copied; other values (File, Blob, class
+ * instances) are kept as they are, so their types survive. Not structuredClone: some
+ * mobile JavaScript runtimes don't have it, and it would turn class instances into
+ * plain objects.
+ */
+function copyPayload<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value) as T;
+  if (value instanceof Date) return new Date(value.getTime()) as T;
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+    for (const item of value) copy.push(copyPayload(item, seen));
+    return copy as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const copy = Object.create(proto) as Record<string, unknown>;
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value)) copy[key] = copyPayload(item, seen);
+  return copy as T;
+}
+
 /** Reject once `signal` is aborted; AbortSignal.throwIfAborted is missing on some runtimes. */
 function checkAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw signal.reason ?? new Error("The call was aborted");
@@ -60,10 +85,11 @@ export async function executeTool(
   const { query } = separateParams(tool, input);
   const props = tool.inputSchema?.properties ?? {};
   const declared = Object.fromEntries(Object.entries(input).filter(([k]) => Object.hasOwn(props, k)));
-  // Rebuilt for every auth run, so a signer that adds fields in place starts clean on reauth.
+  // A fresh deep copy for every auth run: a signer that changes the payload in place,
+  // nested fields included, can't touch the caller's input or the next (reauth) run.
   const prepared = () => {
     const { body } = separateParams(tool, input);
-    return Object.keys(body).length > 0 ? body : null;
+    return Object.keys(body).length > 0 ? copyPayload(body) : null;
   };
 
   const authenticate = async (): Promise<Pick<ToolRequest, "headers" | "body">> => {
