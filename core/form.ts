@@ -68,34 +68,107 @@ export function initialValues(spec: FormSpec, initial: Record<string, unknown> =
   return { ...values, ...initial };
 }
 
+// Field types that can hold each JSON Schema type; a picker's values come from its rows.
+const HOLDS: Record<string, FormFieldSpec["type"][]> = {
+  integer: ["integer", "select"],
+  number: ["number", "integer", "select"],
+  boolean: ["boolean", "select"],
+  string: ["text", "date", "datetime", "select"],
+  array: ["multiselect", "json"],
+  object: ["json"],
+};
+
 /**
- * Why these values can't be submitted, or null: required fields, then the schema limits
- * (minimum, maximum, minLength, maxLength, pattern) on the fields that have a value.
- * Run before confirming, so a bad value never reaches the backend; custom field
- * components get no native validation, so this is what covers them.
+ * Line the spec up with the tool's schema before the form renders, so every value the
+ * user can enter also passes validateValues:
+ *  - a field whose type can't hold the param's (an integer relabeled as text) gets the
+ *    schema's field type; its label and description stay;
+ *  - a param the schema requires is required in the form too (a required checkbox then
+ *    starts false);
+ *  - a required param with no field, and no value in `initial` (null and "" count as
+ *    none), gets a field, so the user can fill it in.
+ */
+export function withRequiredFields(spec: FormSpec, initial: Record<string, unknown> = {}): FormSpec {
+  const tool = getMcpToolByName(spec.tool);
+  const props = tool?.inputSchema?.properties ?? {};
+  const required = new Set(tool?.inputSchema?.required ?? []);
+  let changed = false;
+  const fields = spec.fields.map((field) => {
+    if (!Object.hasOwn(props, field.name)) return field;
+    const prop = props[field.name];
+    const fits = typeof prop.type !== "string" || !HOLDS[prop.type] || HOLDS[prop.type].includes(field.type);
+    const mustFill = required.has(field.name) && !field.required;
+    if (fits && !mustFill) return field;
+    changed = true;
+    if (fits) return { ...field, required: true };
+    const { type, options, source } = paramField(spec.tool, field.name, prop, true);
+    return { ...field, type, options, source, required: field.required || required.has(field.name) };
+  });
+  const added = [...required]
+    .filter((name) => Object.hasOwn(props, name) && !fields.some((field) => field.name === name) && isEmpty(initial[name]))
+    .map((name) => paramField(spec.tool, name, props[name], true));
+  return changed || added.length > 0 ? { ...spec, fields: [...fields, ...added] } : spec;
+}
+
+// The JSON type a field holds when the tool's schema doesn't say.
+const FIELD_TYPES: Partial<Record<FormFieldSpec["type"], string>> = {
+  integer: "integer", number: "number", boolean: "boolean", text: "string", date: "string", datetime: "string", multiselect: "array",
+};
+
+function typeProblem(type: string | undefined, value: unknown): string | null {
+  switch (type) {
+    case "integer": return typeof value === "number" && Number.isInteger(value) ? null : "must be a whole number";
+    case "number": return typeof value === "number" && Number.isFinite(value) ? null : "must be a number";
+    case "string": return typeof value === "string" ? null : "must be text";
+    case "boolean": return typeof value === "boolean" ? null : "must be yes or no";
+    case "array": return Array.isArray(value) ? null : "must be a list";
+    case "object": return value !== null && typeof value === "object" && !Array.isArray(value) ? null : "must be an object";
+    default: return null;
+  }
+}
+
+/**
+ * Why these values can't be submitted, or null. Checks every value that will be sent,
+ * hidden prefills included, against the tool's own schema: its required list, then each
+ * param's type, then `minimum`, `maximum`, `minLength`, `maxLength` and `pattern`. The
+ * schema wins over the spec, so a model-built spec can't relabel an integer as text or
+ * drop a limit; spec limits apply only where the schema has none. Absent (undefined)
+ * optional values are skipped, but an empty string or list that will be sent is checked.
+ * Run before confirming; custom field components get no native validation, so this is
+ * what covers them.
  */
 export function validateValues(spec: FormSpec, values: Record<string, unknown>): string | null {
-  const name = (field: FormFieldSpec) => field.label ?? field.name;
-  const missing = spec.fields.filter((field) => field.required && isEmpty(values[field.name]));
-  if (missing.length > 0) return `Required: ${missing.map(name).join(", ")}`;
-  // The tool's own schema wins: a model-built spec can't loosen or drop its limits.
-  const props = getMcpToolByName(spec.tool)?.inputSchema?.properties ?? {};
-  for (const specField of spec.fields) {
-    const prop = props[specField.name];
-    const field = prop ? { ...specField, ...limits(prop) } : specField;
-    const value = values[field.name];
-    if (isEmpty(value)) continue;
-    if (typeof value === "number") {
-      if (field.type === "integer" && !Number.isInteger(value)) return `${name(field)} must be a whole number`;
-      if (field.minimum !== undefined && value < field.minimum) return `${name(field)} must be at least ${field.minimum}`;
-      if (field.maximum !== undefined && value > field.maximum) return `${name(field)} must be at most ${field.maximum}`;
-    }
-    if (typeof value === "string") {
-      const length = [...value].length;
-      if (field.minLength !== undefined && length < field.minLength) return `${name(field)} must be at least ${field.minLength} characters`;
-      if (field.maxLength !== undefined && length > field.maxLength) return `${name(field)} must be at most ${field.maxLength} characters`;
-      if (field.pattern !== undefined && !matches(field.pattern, value)) return `${name(field)} is not in the expected format`;
-    }
+  const tool = getMcpToolByName(spec.tool);
+  const props = tool?.inputSchema?.properties ?? {};
+  const fields = new Map(spec.fields.map((field) => [field.name, field]));
+  const label = (name: string) => fields.get(name)?.label ?? name;
+  const required = new Set([...(tool?.inputSchema?.required ?? []), ...spec.fields.filter((f) => f.required).map((f) => f.name)]);
+  const names = [...new Set([...fields.keys(), ...Object.keys(props)])];
+  const missing = names.filter((name) => required.has(name) && isEmpty(values[name]));
+  if (missing.length > 0) return `Required: ${missing.map(label).join(", ")}`;
+  for (const name of names) {
+    const value = values[name];
+    if (value === undefined) continue;
+    const prop = Object.hasOwn(props, name) ? props[name] : undefined;
+    const field = fields.get(name);
+    const rule = { ...(field && limits(field as ParamSchema)), ...(prop && limits(prop)) };
+    const type = typeof prop?.type === "string" ? prop.type : field && FIELD_TYPES[field.type];
+    const problem = typeProblem(type, value) ?? limitProblem(rule, value);
+    if (problem) return `${label(name)} ${problem}`;
+  }
+  return null;
+}
+
+function limitProblem(rule: ReturnType<typeof limits>, value: unknown): string | null {
+  if (typeof value === "number") {
+    if (rule.minimum !== undefined && value < rule.minimum) return `must be at least ${rule.minimum}`;
+    if (rule.maximum !== undefined && value > rule.maximum) return `must be at most ${rule.maximum}`;
+  }
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if (rule.minLength !== undefined && length < rule.minLength) return `must be at least ${rule.minLength} characters`;
+    if (rule.maxLength !== undefined && length > rule.maxLength) return `must be at most ${rule.maxLength} characters`;
+    if (rule.pattern !== undefined && !matches(rule.pattern, value)) return "is not in the expected format";
   }
   return null;
 }

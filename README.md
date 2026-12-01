@@ -1081,9 +1081,25 @@ comes after `order_id`. Thus, the user selects the order before its lines.
 `sortByDependency(fields)` does this for any field list. To remove params that you do not
 want to show (for example, `cursor`, `limit`), filter `spec.fields`.
 
-**Validation.** Before the confirm step, both `ToolForm`s check the required fields and
-these limits (`validateValues(spec, values)`). The check always uses the limits of the
-tool's own schema. Thus, a model-built spec cannot remove a limit.
+**Validation.** Before the confirm step, both `ToolForm`s check each value that they will
+send (`validateValues(spec, values)`). This includes hidden prefills. The check uses the
+tool's own schema, in this order:
+
+1. The required list of the schema.
+2. The type of each param. An integer must be a whole number. A number must be finite.
+3. The limits.
+
+The schema has priority over the spec. Thus, a model-built spec cannot change a type or
+remove a limit. The check skips a value that is absent. It checks an empty string that the
+form will send.
+
+Before the form shows, `withRequiredFields(spec, initial)` makes the spec agree with the
+schema:
+
+- A field whose type cannot hold the param's type gets the schema's type. Example: an
+  integer that the model labels as text.
+- A param that the schema requires is also required in the form.
+- A required param with no field and an empty prefill (`null`, `""`) gets a field.
 
 A required checkbox starts as `false` (`initialValues(spec, initial)`). Thus, the user
 can submit it without a change.
@@ -1454,7 +1470,7 @@ wizard state. When the current state is done, prevent all other network calls.
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `initialValues(spec, initial)`, `validateValues(spec, values)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `initialValues(spec, initial)`, `validateValues(spec, values)`, `withRequiredFields(spec, initial)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `itemLabel(row, template?)` — how a row reads in a list (select steps, pickers)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `goBack(state, stepId?)`, `previousPick(step)`, `resolveStepInputs(step, ctx)`, `isDone(state)`

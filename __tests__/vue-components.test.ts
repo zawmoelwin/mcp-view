@@ -57,6 +57,7 @@ async function setup(respond: (req: ToolRequest) => unknown) {
     tools: [
       tool("get_order", "GET", ["order_id"], ["order_id"]),
       tool("update_carrier", "POST", ["order_id", "carrier"], ["order_id", "carrier"]),
+      tool("save", "POST", []), // no declared params: forms are checked by their own field types
     ],
     views: {},
     flows: {},
@@ -70,13 +71,13 @@ describe("Vue ToolForm validation", () => {
     await setup(() => null);
     const onSubmit = vi.fn();
     const spec: FormSpec = {
-      tool: "get_order",
+      tool: "save",
       fields: [
         { name: "amount", type: "number", required: true, minimum: 1 },
         { name: "notify", type: "boolean", required: true },
       ],
     };
-    mount(() => h(ToolForm, { spec, initial: { amount: -5 }, onSubmit }));
+    mount(() => h(ToolForm, { spec, initial: { amount: -5 }, confirmWrites: false, onSubmit }));
     await submit();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(text()).toContain("amount must be at least 1");
@@ -112,10 +113,10 @@ describe("Vue ToolForm", () => {
     await setup(() => null);
     let finish!: () => void;
     const onSubmit = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
-    const props = reactive({ initial: { carrier: "UPS" } as Record<string, unknown> });
+    const props = reactive({ initial: { order_id: 1, carrier: "UPS" } as Record<string, unknown> });
     mount(() => h(ToolForm, { spec, initial: props.initial, confirmWrites: false, onSubmit }));
     await submit();
-    props.initial = { carrier: "DHL" }; // remounts the inner form
+    props.initial = { order_id: 1, carrier: "DHL" }; // remounts the inner form
     await nextTick();
     await submit();
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -260,11 +261,11 @@ describe("Vue field registry", () => {
     });
     configureMcpVue({ fields: { multiselect: MyMultiSelect } });
     const onSubmit = vi.fn();
-    const spec: FormSpec = { tool: "get_order", fields: [
+    const spec: FormSpec = { tool: "save", fields: [
       { name: "picks", type: "multiselect", source: { tool: "get_order", value: "id", label: "id", search: "order_id" } },
     ] };
     try {
-      mount(() => h(ToolForm, { spec, onSubmit }));
+      mount(() => h(ToolForm, { spec, confirmWrites: false, onSubmit }));
       expect(seen[0]).toMatchObject({ canSearch: true, canPage: false, missing: [] });
       await click(button("pick"));
       await submit();
@@ -285,7 +286,7 @@ describe("Vue field registry: scalar types", () => {
     configureMcpVue({ fields: { text: Box("text"), integer: Box("integer") } });
     const onSubmit = vi.fn();
     try {
-      mount(() => h(ToolForm, { spec: { tool: "update_carrier", fields: [
+      mount(() => h(ToolForm, { spec: { tool: "save", fields: [
         { name: "carrier", type: "text" }, { name: "order_id", type: "integer" }, { name: "note", type: "json" },
       ] }, confirmWrites: false, onSubmit }));
       expect([...container.querySelectorAll("[data-custom]")].map((e) => e.getAttribute("data-custom"))).toEqual(["text:carrier", "integer:order_id"]);

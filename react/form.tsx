@@ -1,7 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { Fragment, useRef, useState, type FormEvent } from "react";
 import { getMcpToolByName, isReadOnlyTool } from "../core/config";
-import { dependsOn, fieldComponentProps, initialValues, resolveSpec, validateValues } from "../core/form";
+import { dependsOn, fieldComponentProps, initialValues, resolveSpec, validateValues, withRequiredFields } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
@@ -44,7 +44,7 @@ export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
   return (
     <Form
       key={JSON.stringify([spec, initial])}
-      spec={resolveSpec(spec, initial)}
+      spec={resolveSpec(withRequiredFields(spec, initial), initial)}
       initial={initial}
       {...props}
       guard={{ submission, status, setStatus }}
