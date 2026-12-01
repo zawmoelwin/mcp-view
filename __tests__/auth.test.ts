@@ -143,6 +143,42 @@ describe("request authentication", () => {
     ]);
   });
 
+  it("gives every auth run its own deep copy, so a nested in-place signer can't leak into the next", async () => {
+    const save: McpToolMeta = {
+      name: "save", description: "", _meta: { method: "POST", path: "/save" },
+      inputSchema: { type: "object", properties: {
+        note: { type: "object", _in: "body" }, tags: { type: "array", _in: "body" },
+        due: { type: "string", _in: "body" }, file: { type: "object", _in: "body" },
+      } },
+    };
+    mockConfig([save]);
+    const due = new Date("2026-12-01T00:00:00Z");
+    const file = new Blob(["x"]);
+    const input = { note: { text: "hi", meta: { by: "ada" } }, tags: ["a"], due, file };
+    const seen: unknown[] = [];
+    const auth = vi.fn<AuthProvider>((payload) => {
+      const body = payload as typeof input;
+      seen.push(structuredClone({ note: body.note, tags: body.tags }));
+      expect(body.due).toBeInstanceOf(Date);
+      expect(body.due).not.toBe(due);
+      expect(body.file).toBe(file); // a Blob is kept as is
+      body.note.meta.by = "signer"; // nested, in place
+      body.tags.push("signed");
+      return { header: {}, payload };
+    });
+    await configureMcpCore({
+      auth,
+      transport: async (req, { reauth }) => ((await reauth()), "ok"),
+    });
+
+    expect(await executeTool("save", input)).toBe("ok");
+    expect(seen).toEqual([
+      { note: { text: "hi", meta: { by: "ada" } }, tags: ["a"] },
+      { note: { text: "hi", meta: { by: "ada" } }, tags: ["a"] },
+    ]);
+    expect(input).toEqual({ note: { text: "hi", meta: { by: "ada" } }, tags: ["a"], due, file });
+  });
+
   it("awaits user authentication before invoking the transport", async () => {
     mockConfig();
     let finishAuth!: (result: AuthResult) => void;

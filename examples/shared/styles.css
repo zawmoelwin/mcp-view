@@ -274,10 +274,15 @@ pre.json {
 .tag-picker .tag {
   border: 1px solid #c7d2fe;
   background: #eef2ff;
+  /* The page's --text is near-white; a light chip needs its own dark text. */
+  color: #1e1b4b;
   border-radius: 999px;
   padding: 0 0.25rem 0 0.5rem;
 }
 .tag-picker .tag button {
+  /* The global button rule sets --text and wide padding; take the chip's color instead. */
+  color: inherit;
+  padding: 0 0.25rem;
   border: 0;
   background: none;
   cursor: pointer;

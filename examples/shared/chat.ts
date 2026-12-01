@@ -118,15 +118,40 @@ export function createChat() {
   const notes: Anthropic.Beta.BetaContentBlockParam[] = [];
   let busy = false;
 
+  // Text the user sent while a request was in flight: it waits for that reply, then goes
+  // out as one turn, so requests never overlap and each sees the reply before it.
+  const typedWhileBusy: string[] = [];
+
+  /** Send the user's text now: close calls they left open, then the text after any results and notes. */
+  function sendTyped(text: string) {
+    // Tool calls the user left unfinished still need their results before the next turn.
+    for (const id of openToolUses) {
+      results.push({ type: "tool_result", tool_use_id: id, content: "The user moved on without finishing this.", is_error: true });
+      abandoned.add(id);
+    }
+    openToolUses.clear();
+    void ask([...results.splice(0), ...notes.splice(0), { type: "text", text }], true);
+  }
+
   // Send what's waiting once no call is open and no request is in flight.
   function flush() {
     if (busy || openToolUses.size > 0 || results.length + notes.length === 0) return;
     void ask([...results.splice(0), ...notes.splice(0)]);
   }
 
-  async function ask(content: Anthropic.Beta.BetaContentBlockParam[]) {
+  /** `typed`: the last block is the user's own text, the only part a failed request may drop. */
+  async function ask(content: Anthropic.Beta.BetaContentBlockParam[], typed = false) {
     history.push({ role: "user", content });
     busy = true;
+    // A refused or failed request drops only what the user typed. Tool results answer
+    // earlier tool_use blocks and their tracking is already cleared, so dropping them would
+    // leave those calls unanswered for good; they stay, with any notes sent alongside.
+    // The API combines consecutive user turns, so the next message joins them.
+    const unsend = () => {
+      const kept = typed ? content.slice(0, -1) : content;
+      if (kept.length > 0) history[history.length - 1] = { role: "user", content: kept };
+      else history.pop();
+    };
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -136,7 +161,7 @@ export function createChat() {
       const response = await res.json();
       if (!res.ok) throw new Error(response.error ?? res.statusText);
       if (response.stop_reason === "refusal") {
-        history.pop(); // the conversation continues as if this turn hadn't been sent
+        unsend();
         add({ role: "error", text: "The model declined that request." });
         return;
       }
@@ -150,11 +175,13 @@ export function createChat() {
         }
       }
     } catch (error) {
-      history.pop();
+      unsend();
       add({ role: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       busy = false;
-      flush();
+      // Text typed meanwhile goes first (it carries any waiting results), else the results.
+      if (typedWhileBusy.length > 0) sendTyped(typedWhileBusy.splice(0).join("\n\n"));
+      else flush();
     }
   }
 
@@ -186,13 +213,8 @@ export function createChat() {
         if (turn.intent) add({ role: "wizard", intent: turn.intent });
         return;
       }
-      // Tool calls the user left unfinished still need their results before the next turn.
-      for (const id of openToolUses) {
-        results.push({ type: "tool_result", tool_use_id: id, content: "The user moved on without finishing this.", is_error: true });
-        abandoned.add(id);
-      }
-      openToolUses.clear();
-      void ask([...results.splice(0), ...notes.splice(0), { type: "text", text: trimmed }]);
+      if (busy) typedWhileBusy.push(trimmed);
+      else sendTyped(trimmed);
     },
 
     /** <WizardRunner onDone>: hand the result to the model, which replies about it. */

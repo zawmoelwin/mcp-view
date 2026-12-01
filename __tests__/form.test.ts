@@ -225,6 +225,31 @@ describe("source filters", () => {
     expect(calls.at(-1)!.query).toEqual({ status: "held", customer_id: 3, page: 1 });
   });
 
+  it("resolves a filter's own source and adds the scope it requires, without blocking the list", async () => {
+    const tools: McpToolMeta[] = [
+      { name: "search_orders", description: "", _meta: { method: "GET", path: "/orders" },
+        inputSchema: { type: "object", properties: {
+          q: { type: "string" },
+          customer_id: { type: "integer", "x-source": { tool: "list_customers", label: "name" } },
+        } } },
+      { name: "list_customers", description: "", _meta: { method: "GET", path: "/customers" },
+        inputSchema: { type: "object", required: ["business_id"], properties: {
+          q: { type: "string" }, page: { type: "integer" },
+          business_id: { type: "integer", "x-source": { tool: "list_businesses", label: "name" } },
+        } } },
+      { name: "list_businesses", description: "", _meta: { method: "GET", path: "/businesses" },
+        inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+    ];
+    await configureMcpCore({ tools, views: {}, flows: {}, transport: async () => [] });
+    const filters = sourceFilters(resolveSource({ tool: "search_orders", value: "id", label: "id" }));
+    // business_id is added for the customer filter, above it, and doesn't block the orders list.
+    expect(filters.map((f) => [f.name, !!f.required])).toEqual([["business_id", false], ["customer_id", false]]);
+    expect(missingFilters(filters, {})).toEqual([]);
+    expect(filters[1].source).toMatchObject({ tool: "list_customers", search: "q", paging: { param: "page" }, params: { business_id: "$.business_id" } });
+    expect(filters[0].source).toMatchObject({ tool: "list_businesses", search: "q" });
+    expect(dependsOn(filters[1])).toEqual(["business_id"]);
+  });
+
   it("infers search, paging and scope from the source tool, and asks for unscoped required params", async () => {
     const customers: McpToolMeta = {
       name: "list_customers", description: "", _meta: { method: "GET", path: "/customers" },

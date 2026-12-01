@@ -32,6 +32,31 @@ function separateParams(tool: McpToolMeta, input: Record<string, unknown>) {
   return { query, body };
 }
 
+/**
+ * A copy of a routed payload that a signer can change in place: plain objects and arrays
+ * are copied all the way down and Dates are copied; other values (File, Blob, class
+ * instances) are kept as they are, so their types survive. Not structuredClone: some
+ * mobile JavaScript runtimes don't have it, and it would turn class instances into
+ * plain objects.
+ */
+function copyPayload<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value) as T;
+  if (value instanceof Date) return new Date(value.getTime()) as T;
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+    for (const item of value) copy.push(copyPayload(item, seen));
+    return copy as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const copy = Object.create(proto) as Record<string, unknown>;
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value)) copy[key] = copyPayload(item, seen);
+  return copy as T;
+}
+
 /** Reject once `signal` is aborted; AbortSignal.throwIfAborted is missing on some runtimes. */
 function checkAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw signal.reason ?? new Error("The call was aborted");
@@ -60,10 +85,11 @@ export async function executeTool(
   const { query } = separateParams(tool, input);
   const props = tool.inputSchema?.properties ?? {};
   const declared = Object.fromEntries(Object.entries(input).filter(([k]) => Object.hasOwn(props, k)));
-  // Rebuilt for every auth run, so a signer that adds fields in place starts clean on reauth.
+  // A fresh deep copy for every auth run: a signer that changes the payload in place,
+  // nested fields included, can't touch the caller's input or the next (reauth) run.
   const prepared = () => {
     const { body } = separateParams(tool, input);
-    return Object.keys(body).length > 0 ? body : null;
+    return Object.keys(body).length > 0 ? copyPayload(body) : null;
   };
 
   const authenticate = async (): Promise<Pick<ToolRequest, "headers" | "body">> => {
@@ -80,21 +106,33 @@ export async function executeTool(
     if (!result || typeof result !== "object" || !Object.hasOwn(result, "header") || !Object.hasOwn(result, "payload")) {
       throw new Error("Auth must return { header, payload }");
     }
-    if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
-    checkAborted(signal);
     return { headers: result.header, body: result.payload };
   };
+  // Authentication yields (even with no auth function, `await` does), and the caller can
+  // abort or the host reconfigure meanwhile. Check right before the transport runs, or a
+  // write goes out after cancellation, or on the old configuration.
+  const beforeTransport = () => {
+    if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
+    checkAborted(signal);
+  };
+  const reauth = async () => {
+    const again = await authenticate();
+    beforeTransport();
+    return again;
+  };
 
+  const authenticated = await authenticate();
+  beforeTransport();
   const request: ToolRequest = {
     tool: tool.name,
     input: declared,
     method,
     path: filledPath,
     query,
-    ...(await authenticate()),
+    ...authenticated,
     ...(idempotencyKey ? { idempotencyKey } : {}),
   };
-  const result = await transport(request, { reauth: authenticate, ...(signal ? { signal } : {}) });
+  const result = await transport(request, { reauth, ...(signal ? { signal } : {}) });
   // A transport that ignores the signal still resolves; its result must not reach a caller
   // that gave up (a logged-out user, an unmounted wizard).
   checkAborted(signal);

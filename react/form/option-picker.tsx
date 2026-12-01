@@ -195,6 +195,13 @@ export function OptionPicker({
           </div>
         )}
       </details>
+      {/* A radio can only pick another option; an optional single select also needs a way
+          back to unset, e.g. a status filter back to the unfiltered list. */}
+      {!multiple && !field.required && chosen.length > 0 && missing.length === 0 && (
+        <button type="button" aria-label={`Clear ${field.label ?? field.name}`} onClick={() => onChange(undefined)}>
+          Clear
+        </button>
+      )}
       {multiple && chosen.length > 0 && (
         <ul aria-label={`Selected ${field.label ?? field.name}`}>
           {chosen.map((value, index) => (

@@ -66,6 +66,21 @@ export function schemaToFormSpec(tool: McpToolMeta): FormSpec {
  * `source.filters` picks params by name, or `false` turns filters off.
  */
 export function sourceFilters(source: OptionSource): FormFieldSpec[] {
+  const own = ownFilters(source);
+  if (!own.some((filter) => filter.source)) return own;
+  // A filter can itself be a picker over another tool (customer_id over list_customers).
+  // Resolve it like a form field: infer its search and paging, and add the params its
+  // tool requires (business_id) as filters too, wired by "$.name" to the filter values the
+  // nested picker gets. Added ones only narrow that picker, so this list doesn't wait for
+  // them. No recursion: resolveSpec doesn't build filters, and nested pickers get none.
+  const required = new Set(own.filter((filter) => filter.required).map((filter) => filter.name));
+  return resolveSpec({ tool: source.tool, fields: own }).fields
+    .map((filter) => ({ ...filter, required: required.has(filter.name) }))
+    .sort((a, b) => Number(!!b.required) - Number(!!a.required));
+}
+
+/** The source tool's params a user can narrow the list by, unresolved. */
+function ownFilters(source: OptionSource): FormFieldSpec[] {
   const tool = getMcpToolByName(source.tool);
   if (!tool || source.filters === false) return [];
   const explicit = source.filters;

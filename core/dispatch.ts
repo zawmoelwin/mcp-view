@@ -79,7 +79,8 @@ function singleToolFlow(toolName: string): FlowDef {
   return {
     label: meta?.description ?? toolName,
     // A complete read runs straight to its view; a write or a missing param shows a form.
-    steps: [{ id: toolName, kind: "tool", tool: toolName, autoRun: true }],
+    // "params" keys the entry params in the wizard context, so a tool with that name needs another id.
+    steps: [{ id: toolName === "params" ? "tool" : toolName, kind: "tool", tool: toolName, autoRun: true }],
   };
 }
 
@@ -120,7 +121,8 @@ function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
 export function buildWizard(intent: McpIntent): WizardState {
   if ("form" in intent) {
     const { form } = intent;
-    const step: FlowStep = { id: form.tool, kind: "form", tool: form.tool, form, submitLabel: form.submitLabel };
+    // Not "params": that id keys the entry params in the wizard context.
+    const step: FlowStep = { id: form.tool === "params" ? "form" : form.tool, kind: "form", tool: form.tool, form, submitLabel: form.submitLabel };
     return createWizard({ label: form.label ?? form.tool, steps: [step] }, intent.params ?? {});
   }
   if ("procedure" in intent) {
