@@ -1,71 +1,105 @@
 # MCP Tool → View Framework
 
-A plug-and-play layer that turns **MCP tools** into rendered UI and composes them into
-**wizards** — driven entirely by JSON config. The LLM picks a tool (or a flow); the
-framework loads the right view, runs the call, and renders the result.
+A plug-and-play layer that changes **MCP tools** into UI that it shows. It also puts these
+tools together into **wizards**. JSON config controls all of this. The LLM selects a tool
+(or a flow). Then the framework loads the correct view, does the call, and shows the result.
 
-- **Agnostic core** (`core/`) — pure TypeScript, zero React/Vue. Config, tool execution,
-  view-key resolution, and the wizard state machine.
-- **UI adapters** (`react/`, `vue/`) — the only framework-specific layer. Each maps component
-  names to its framework's components and ships the same `ToolForm` and `WizardRunner`;
-  both reuse `core/`.
+- **Agnostic core** (`core/`) — pure TypeScript, with no React and no Vue. It contains the
+  config, the tool execution, the view-key resolution, and the wizard state machine.
+- **UI adapters** (`react/`, `vue/`) — the only layer that is specific to a framework. Each
+  adapter maps component names to the components of its framework. Each adapter supplies
+  the same `ToolForm` and `WizardRunner`. Both adapters use the code in `core/`.
 
 ```
-core/       types · config · executor · wizard · dispatch · display   (pure)
-react/      registry · resolver · types · form                         (rendering only)
-react/form/ inputs · option-picker                                    (form controls)
-__tests__/  core unit tests · React form DOM tests
+core/       types · config · executor · wizard · dispatch · display · form · graph · submission   (pure)
+react/      registry · resolver · form · wizard · submission                                    (rendering only)
+vue/        the same as react/, plus the McpView plugin
+*/form/     inputs · option-picker                                                              (form controls)
+__tests__/  core unit tests · React and Vue DOM tests
 examples/   a React app and a Vue app over one fake backend, with an optional Claude chat
 ```
 
-To see it running: `cd examples && npm install && npm run dev:react` (or `dev:vue`), then
-read [examples/README.md](examples/README.md).
+To see the framework operate, run `cd examples && npm install && npm run dev:react` (or
+`dev:vue`). Then read [examples/README.md](examples/README.md).
 
 ### Why this exists
 
-This project brings together two ideas: **chat-first applications** and **relationships
-between tool inputs** that help users supply the right data.
+This project joins two ideas: **chat-first applications** and **relationships
+between tool inputs**. These relationships help users supply the correct data.
 
 #### Chat-first applications: describe the task, get the functionality
 
-Users should be able to say what they want to do and have the application bring the
-relevant functionality into the conversation. They should not need to browse menus,
+Users should be able to say what they want to do. Then the application should bring the
+related functionality into the conversation. Users should not have to browse menus,
 search through pages, or know which screen contains a feature.
 
-For example, a user says, “Change the carrier for order 123.” The assistant opens the
-relevant workflow in chat: show the order, let the user choose its lines, retrieve
-carrier options, and present the final action for confirmation. Forms, selections,
-and result views appear as the task needs them. The user stays in the conversation
-while the application guides them through the operation.
+Example: A user says, “Change the carrier for order 123.” The assistant opens the related
+workflow in the chat. The workflow shows the order and lets the user select its lines.
+Then it gets the carrier options and shows the final action for confirmation. Forms,
+selections, and result views appear when the task needs them. The user stays in the
+conversation while the application guides the user through the operation.
 
-This framework supports that interaction by turning tool intents into views and
-composing tool calls, forms, and selections into wizards. The host application supplies
-the chat interface and LLM integration; this package supplies the tool-to-UI layer.
+**The ambition.** The chat replaces the menu. A business application exposes its
+operations as MCP tools. Any user can then do any of these operations with a description
+of the task. The model finds the intent. The application changes that intent into the
+correct screen. The screen already contains the data of the user and shows only valid
+choices. A backend team should be able to supply a new operation as a tool definition and
+a few lines of JSON. The team should not have to build a new page for it.
+
+**Where this package stops.** The host owns the chat: its layout, its messages, the model
+call, the history, and the auth. This package starts to operate at one point: the tool
+call of the model. It gives back one thing: a wizard for that call.
+
+```
+user types ─▶ host chat ─▶ model ─▶ tool_use { name, input }
+                                         │
+                              <WizardRunner intent=…>   ◀── this package
+                                         │  forms, pickers, result views, Back, confirm
+                                         ▼
+                         onDone(state) ─▶ host sends tool_result ─▶ model replies
+```
+
+- **One live call at a time.** When a new runner mounts, all older runners that are not
+  finished freeze. Thus, the user cannot submit a form that the chat has moved past. Some
+  tasks need several tools (example: find the order, then change its carrier). Such a task
+  is one flow in `mcp-flows.json` or one procedure that the model builds. It is not a set
+  of parallel tool calls.
+- **Nothing writes until the user confirms.** Reads run automatically. Writes wait for a
+  submit and a confirmation. Back is available until a write occurs.
+- **The look is yours.** You can replace any piece of the runner (row picker, form, status,
+  Back, frame). You can register your own field components. You can also build your own
+  markup on `useWizard` (refer to "Customize the wizard"). The behaviour and the safety
+  rules do not change.
+- **Any chat, any model.** The intent is plain data (`{ tool_name, params }`). Thus, the
+  same runner works behind Claude, another LLM, or a command palette with no model.
+  `examples/shared/chat.ts` is one host that uses the Claude API. It shows how to close a
+  call that the user abandoned. It also shows how to tell the model about a late finish.
 
 #### Related inputs: help users choose valid values
 
-Once the right functionality is available, the application also needs to collect
-inputs that match the backend's relationships: a customer, that customer's order,
-and lines belonging to that order. Types alone do not describe those relationships.
+After the correct functionality is available, the application must also collect inputs
+that match the relationships of the backend. Example: a customer, an order of that
+customer, and the lines of that order. Types alone do not describe these relationships.
 
-This repo works around a gap in the MCP tool format. A tool's `inputSchema` lists its
-params and their types, but not how a param relates to *other* tools. For example,
-`get_order` needs a `customer_id`, but nothing in its schema says that the value comes from
-`get_customers`, or that a user would pick a customer by name and the UI should send that
-customer's `id`. Without that link, a client can only show a bare "customer_id" text box,
-so the relationships have to be written by hand here as flows (`mcp-flows.json`).
+This repo works around a gap in the MCP tool format. The `inputSchema` of a tool lists its
+params and their types. But it does not show how a param relates to *other* tools.
+Example: `get_order` needs a `customer_id`. But its schema does not say that the value
+comes from `get_customers`. It also does not say that a user selects a customer by name
+and that the UI must send the `id` of that customer. Without that link, a client can only
+show a bare "customer_id" text box. Thus, you must write the relationships by hand here
+as flows (`mcp-flows.json`).
 
-If MCP tool schemas could say where a param's value comes from (for example,
-`customer_id` ← `get_customers[].id`, shown by `name`), a client could generate that
-lookup field automatically, even for a single-step form. That would cover roughly 80% of
-what this repo is used for. Multi-step flows would only be needed for genuinely
-multi-step procedures.
+MCP tool schemas cannot yet tell where the value of a param comes from (example:
+`customer_id` ← `get_customers[].id`, shown by `name`). If they could, a client could make
+that lookup field automatically, also for a single-step form. That would cover
+approximately 80% of the uses of this repo. Multi-step flows would then be necessary only
+for procedures that are really multi-step.
 
 ### Proposed extension: `x-source` on tool params
 
-A single optional keyword on each param in `inputSchema` says which tool supplies its
-valid values. The LLM reads it, calls that tool, and builds the form (see "Generate a
-single-step form" below):
+One optional keyword on each param in `inputSchema` tells which tool supplies the valid
+values of the param. The LLM reads the keyword, calls that tool, and builds the form
+(refer to "Generate a single-step form" below):
 
 ```jsonc
 {
@@ -101,69 +135,72 @@ single-step form" below):
 | `search` | no | Param on `tool` used for type-ahead filtering |
 | `params` | no | Inputs for `tool`, e.g. `$.order_id` from the same form |
 
-With this, the LLM can turn `get_order` into a single-step form where `customer_id` is a
-searchable select showing customer names and sending their `id`. No flow needs to be
-written for it.
+With this keyword, the LLM can change `get_order` into a single-step form. In this form,
+`customer_id` is a searchable select. The select shows customer names and sends their
+`id`. You do not have to write a flow for it.
 
-- **Easy to ignore:** JSON Schema validators skip unknown keywords, so other MCP clients
-  and servers are unaffected.
+- **Easy to ignore:** JSON Schema validators ignore unknown keywords. Thus, the keyword has
+  no effect on other MCP clients and servers.
 - **Same place as `_in`:** the generator already writes `_in` on each param.
-- **Helps the LLM too:** the model sees which tool to call first instead of guessing an ID.
-- **Where the data comes from:** OpenAPI 3 Links, if the backend spec declares them, or
-  per-param annotations in the backend (e.g. Pydantic
-  `Field(json_schema_extra={"x-source": {...}})`), which the tool generator can copy
-  through.
+- **Helps the LLM too:** the model sees which tool to call first. It does not have to guess
+  an ID.
+- **Where the data comes from:** One source is OpenAPI 3 Links, if the backend spec
+  declares them. Another source is per-param annotations in the backend (example: Pydantic
+  `Field(json_schema_extra={"x-source": {...}})`). The tool generator can copy these
+  annotations through.
 
 ### Proposal: standardize tool-backed fields for in-chat forms
 
-We recommend that OpenAI champion a shared MCP convention for declaring where tool
-inputs get their choices, working with the MCP community and other client developers.
-MCP is a shared open standard; OpenAI could help define the convention and adopt it in
-ChatGPT so backend developers can describe a relationship once and reuse it across
-compatible chat clients.
+We recommend that OpenAI lead a shared MCP convention that declares where tool inputs get
+their choices. OpenAI should do this together with the MCP community and other client
+developers. MCP is a shared open standard. OpenAI could help to define the convention and
+use it in ChatGPT. Then backend developers could describe a relationship one time and use
+it again in all compatible chat clients.
 
 OpenAI already documents [MCP Apps UI support in ChatGPT](https://developers.openai.com/plugins/build/chatgpt-ui)
 and [extended forms](https://developers.openai.com/plugins/build/extensions). MCP Apps
-connects tools to UI resources rendered in the conversation, while extended forms
-collect structured input. This proposal adds declarative relationships between tool
-inputs and lookup tools, allowing a client to generate common forms from that metadata.
+connects tools to UI resources that show in the conversation. Extended forms collect
+structured input. This proposal adds declarative relationships between tool inputs and
+lookup tools. With these relationships, a client can generate common forms from that
+metadata.
 
 The proposed standard should define:
 
-- **Choice sources:** the lookup tool, the row field containing the submitted value,
-  and the fields used for human-readable labels.
-- **Dependencies:** how a lookup consumes another form field, when choices reload,
-  and how downstream selections are cleared after a parent changes.
-- **Search and pagination:** how clients request filtered pages and know when the
-  list ends, including a common contract for page, offset, or cursor pagination.
-- **Client behavior:** optional capability negotiation, preserving schema types and
-  required fields, and graceful fallback when a client cannot render these fields.
+- **Choice sources:** the lookup tool, the row field that contains the submitted value,
+  and the fields for labels that people can read.
+- **Dependencies:** how a lookup uses another form field, when the choices load again,
+  and how the client clears downstream selections after a parent changes.
+- **Search and pagination:** how clients request filtered pages and know when the list
+  ends. This includes a common contract for page, offset, or cursor pagination.
+- **Client behavior:** optional capability negotiation, how to keep schema types and
+  required fields, and a graceful fallback when a client cannot show these fields.
 
-For example, a user could ask “Update the carrier for this order” and receive an
-in-chat form with the order's lines, searchable carrier choices, and a confirmation
-button. The client would fetch the choices and send their IDs to the existing update
-tool. Developers would supply the schema relationships and business rules; a generic
-client could handle the common form controls without a separate custom widget for
-each tool. The server would still authorize and validate the final operation.
+Example: A user could ask “Update the carrier for this order”. The user would then get an
+in-chat form with the lines of the order, searchable carrier choices, and a confirmation
+button. The client would get the choices and send their IDs to the existing update tool.
+Developers would supply the schema relationships and business rules. A generic client
+could then operate the common form controls. It would not need a separate custom widget
+for each tool. The server would still authorize and validate the final operation.
 
-The `x-source` examples here provide a starting point for that discussion. The final
-keyword and placement should follow MCP's extension process, with tests showing the
-same schema working in OpenAI and another compatible client. Cursor support and
-capability negotiation above are proposed additions; this package currently supports
-page/offset sources in its own `FormSpec` and does not make ChatGPT interpret `x-source`
+The `x-source` examples here are a starting point for that discussion. The final keyword
+and its placement should follow the extension process of MCP. Tests should show that the
+same schema works in OpenAI and in another compatible client. The cursor support and the
+capability negotiation above are proposed additions. At this time, this package supports
+page/offset sources in its own `FormSpec`. It does not make ChatGPT interpret `x-source`
 automatically.
 
 ### Suggested backend implementation
 
-Start with one lookup, such as choosing a customer for an order, and carry its metadata
-from the backend schema into the generated tool definition. The backend and generator
-are part of the host application; this package supplies the client-side execution and UI.
-`x-source` is a proposed convention for this integration, not a standard MCP keyword.
+Start with one lookup, for example a customer selection for an order. Carry the metadata
+of that lookup from the backend schema into the generated tool definition. The backend and
+the generator are part of the host application. This package supplies the client-side
+execution and the UI. `x-source` is a proposed convention for this integration. It is not
+a standard MCP keyword.
 
-**1. Declare relationships beside the backend parameter.** Add `x-source` to the
-parameter's schema in OpenAPI, or to the request-body property for a body field. Keep
-normal types, constraints, and required flags alongside it. For an array of IDs, put
-`x-source` on the array property and keep the ID type under `items`.
+**1. Declare relationships beside the backend parameter.** Add `x-source` to the schema of
+the parameter in OpenAPI. For a body field, add it to the request-body property. Keep the
+usual types, constraints, and required flags next to it. For an array of IDs, put
+`x-source` on the array property. Keep the ID type under `items`.
 
 ```json
 {
@@ -190,12 +227,12 @@ normal types, constraints, and required flags alongside it. For an array of IDs,
 }
 ```
 
-The `$.order_id` dependency names another input in the same form. Include that field
-in the form or its initial values. Relationships should name the generated tool exactly;
-an explicit annotation is safer than guessing from a field name ending in `_id`.
+The `$.order_id` dependency names another input in the same form. Include that field in
+the form or in its initial values. Relationships should name the generated tool exactly.
+An explicit annotation is safer than a guess from a field name that ends in `_id`.
 
-**2. Expose lookup endpoints as ordinary tools.** Reuse an existing list endpoint when
-it returns the needed IDs and labels. For example, `list_customers` could map to
+**2. Expose lookup endpoints as ordinary tools.** Use an existing list endpoint again when
+it returns the necessary IDs and labels. Example: `list_customers` could map to
 `GET /customers?q=acme&page=1&limit=50` and return:
 
 ```json
@@ -206,17 +243,18 @@ it returns the needed IDs and labels. For example, `list_customers` could map to
 }
 ```
 
-Declare `q`, `page`, and `limit` in that tool's `inputSchema.properties`, with
-`_in: "query"`. The executor drops undeclared inputs. The client accepts a bare array
-or a top-level list under `items`, `data`, `results`, or `rows`; for any other shape the
-`FormSpec` source names the path with `list` (e.g. `"data.customers"`). Return stable scalar IDs
-with consistent types, and only the row fields the picker needs.
+Declare `q`, `page`, and `limit` in the `inputSchema.properties` of that tool, with
+`_in: "query"`. The executor removes undeclared inputs. The client accepts a bare array,
+or a top-level list under `items`, `data`, `results`, or `rows`. For all other shapes, the
+`FormSpec` source names the path with `list` (example: `"data.customers"`). Return stable
+scalar IDs with consistent types. Return only the row fields that the picker needs.
 
-Support server-side search and bounded page sizes for large lists. Use a stable sort
-with a unique tie-breaker, 1-based pages or an offset, and an empty list after the last
-page. The current client infers more pages from the number of rows; it does not read
-`total`, `has_more`, or cursor tokens. The form reads what the source tool can do from
-its schema; `x-source` (or an LLM-built form's `source`) only needs to correct it:
+For large lists, support server-side search and limited page sizes. Use a stable sort with
+a unique tie-breaker. Use 1-based pages or an offset. Return an empty list after the last
+page. The current client uses the number of rows to find if more pages exist. It does not
+read `total`, `has_more`, or cursor tokens. The form reads the capabilities of the source
+tool from its schema. `x-source` (or the `source` of a form that an LLM builds) is only
+necessary to correct that data:
 
 | `x-source` key | Picker |
 |---|---|
@@ -225,33 +263,37 @@ its schema; `x-source` (or an LLM-built form's `source`) only needs to correct i
 | `list: "data.customers"` | Where the rows are, when not the response itself or under `items`/`data`/`results`/`rows` |
 | `filters: ["status", "created_from"]` | Which of the tool's params to offer as filters; `false` for none (default below) |
 
-**Filters come from the source tool's own schema.** Every param the source tool declares,
-other than `search`, the paging params and those wired in `params`, is offered above the
-list to narrow it, typed from its schema: an `enum` is a select, `format: "date"` /
-`"date-time"` a date / date-time input, an `x-source` param a picker, a boolean a checkbox.
-Object params are skipped. So a lookup into `list_orders(q, page, status, created_from)`
-gets a status select and a date input with nothing listed in `x-source`; empty filters
-aren't sent. If the tool also takes params that aren't filters (`sort`, `include`), list
-the ones to show in `filters`.
+**Filters come from the source tool's own schema.** The picker shows filters above the
+list to make the list smaller. It shows one filter for each param that the source tool
+declares, except `search`, the paging params, and the params connected in `params`. The
+schema of each param sets its filter type: an `enum` is a select, `format: "date"` /
+`"date-time"` is a date / date-time input, an `x-source` param is a picker, and a boolean
+is a checkbox. The picker skips object params. Example: a lookup into
+`list_orders(q, page, status, created_from)` gets a status select and a date input, with
+no entries in `x-source`. The picker does not send empty filters. If the tool also takes
+params that are not filters (`sort`, `include`), list the params to show in `filters`.
 
-**Scope comes from the form; what's missing is asked first.** When the source tool takes
-a required or `*_id` param that the form already holds (a field, or a prefilled value
-such as the wizard's `business_id`), the picker sends it and waits for it, as if
-`params: { "business_id": "$.business_id" }` were written. A required param the form
-doesn't hold is added to the form as a field of its own, above the picker that needs it,
-and so on up the chain (next section). Explicit `params` always win. A source tool that
-requires its search param (`search_orders(q)`) lists nothing until the user types.
+**Scope comes from the form; what's missing is asked first.** Sometimes the source tool
+takes a required param or a `*_id` param that the form already holds. This can be a field
+or a prefilled value, such as the `business_id` of the wizard. In this case, the picker
+sends the value and waits for it, as if you wrote
+`params: { "business_id": "$.business_id" }`. Sometimes the source tool takes a required
+param that the form does not hold. In this case, the form adds a field for that param
+above the picker that needs it. The same thing occurs at each level up the chain (refer
+to the next section). Explicit `params` always have priority. If a source tool requires
+its search param (`search_orders(q)`), the picker lists nothing until the user types.
 
-**The dependency graph.** `dependencyGraph()` maps every loaded tool to the tools that
-supply its params. Forms and wizard steps use it two ways:
+**The dependency graph.** `dependencyGraph()` maps each loaded tool to the tools that
+supply its params. Forms and wizard steps use it in two ways:
 
-- **Pickers for params.** A schema-built form (a plain `{ tool_name }` call, a wizard
-  step) gives each supplied param a picker over its source tool.
-- **Asking in order.** A refund needs an order; `list_orders` requires `customer_id`;
+- **Pickers for params.** A form built from a schema (a plain `{ tool_name }` call, or a
+  wizard step) gives each supplied param a picker over its source tool.
+- **Asking in order.** A refund needs an order. `list_orders` requires `customer_id`.
   `list_customers` requires `business_id`. The refund form shows business, then
-  customer, then order, each picker listing within the one above it. Changing the
-  business clears the customer and order. Fields added this way only scope the pickers;
-  `executeTool` sends the final tool just the params it declares.
+  customer, then order. Each picker lists only the items within the selection above it.
+  When the business changes, the form clears the customer and the order. Fields that the
+  form adds in this way only scope the pickers. `executeTool` sends to the final tool only
+  the params that the tool declares.
 
 ```ts
 dependencyGraph()["create_order_refund"];
@@ -259,9 +301,9 @@ dependencyGraph()["create_order_refund"];
 //  { param: "reason", source: { tool: "list_refund_reasons", ... }, inferred: false }]
 ```
 
-**What is declared and what is inferred.** Everything above follows the tool
-definitions, except where a definition leaves something out and the framework fills it
-in from param names:
+**What is declared and what is inferred.** All of the behavior above follows the tool
+definitions. Exception: when a definition does not include an item, the framework infers
+that item from param names:
 
 | Behaviour | From | Turn off / override |
 |---|---|---|
@@ -274,42 +316,44 @@ in from param names:
 | **C.** Sending a form value to a source tool param of the same name: required params, and optional `*_id` params | Inferred for optional `*_id` | Set `params` |
 | **D.** Row labels when the source sets no `label`: the row's `label`, `name`, `title`, `display_name`, `full_name`, `email`, `number`, `code`, `sku` or `id` | Inferred (display only) | Set `label` |
 
-Explicit `x-source` keys always win over inference. To link params only through
-`x-source`, set the host flag; ids without one stay plain inputs:
+Explicit `x-source` keys always have priority over inference. To link params only through
+`x-source`, set the host flag. Then ids without `x-source` stay plain inputs:
 
 ```ts
 configureMcpCore({ transport, strictSources: true });
 ```
 
-Use strict mode when tool names don't follow one convention (`owner_id` that lists
-users, two tools both listing orders), or when every link must be reviewable in
-`mcp-tools.json`. In the default mode, check `dependencyGraph()` once against your
-tools: each `inferred: true` entry is a guess you can confirm or replace with `x-source`.
+Use strict mode when tool names do not follow one convention (example: an `owner_id` that
+lists users, or two tools that both list orders). Also use strict mode when each link must
+be possible to review in `mcp-tools.json`. In the default mode, examine
+`dependencyGraph()` one time against your tools. Each `inferred: true` entry is a guess.
+You can confirm the guess or replace it with `x-source`.
 
-**3. Preserve the metadata during tool generation.** Resolve schema references before
-copying each input property, retain `x-source`, enums, array item types, and required
-fields, and attach the appropriate `_in` location. Emit the HTTP method and path in
-`_meta`. Add a generator test asserting that the customer and order-line annotations
-survive in `mcp-tools.json`; hand-editing generated JSON would lose them on regeneration.
-Publish descriptions or response schemas that explain lookup row fields and pagination
-so the LLM can build the matching `FormSpec`.
+**3. Preserve the metadata during tool generation.** Resolve schema references before you
+copy each input property. Keep `x-source`, enums, array item types, and required fields.
+Attach the correct `_in` location. Emit the HTTP method and path in `_meta`. Add a
+generator test. The test must make sure that the customer and order-line annotations stay
+in `mcp-tools.json`. Do not edit the generated JSON by hand, because the next regeneration
+removes those edits. Publish descriptions or response schemas that explain the lookup row
+fields and the pagination. Then the LLM can build the matching `FormSpec`.
 
 **4. Enforce the relationship on the server.** Apply the same authorization and tenant
-filters to lookups as to the final operation. A lookup is only a choice helper: when
-accepting an update, validate that each ID still exists, is accessible to the caller,
-and belongs to the selected parent (for example, every `line_id` belongs to `order_id`).
-Reject invalid combinations before writing. Test both a successful selection and an ID
-from a different order or tenant; client-side dependency clearing cannot enforce this.
+filters to lookups and to the final operation. A lookup only helps the user to select a
+value. When the server accepts an update, it must validate each ID. Each ID must still
+exist, and the caller must have access to it. Each ID must also belong to the selected
+parent (example: each `line_id` belongs to `order_id`). Reject invalid combinations before
+a write occurs. Test a successful selection. Also test an ID from a different order or
+tenant. Client-side dependency clearing cannot enforce this rule.
 
 ---
 
 ## 1. The three JSON files
 
-All live in `public/` and are loaded at runtime by their registered URL.
+All three files are in `public/`. The library loads each file at runtime from its registered URL.
 
 ### `mcp-tools.json` — what's callable (generated, do not hand-edit)
 
-Produced from the backend OpenAPI schema (`backend/scripts/generate_mcp_tools.py`).
+A script makes this file from the backend OpenAPI schema (`backend/scripts/generate_mcp_tools.py`).
 
 ```jsonc
 {
@@ -329,12 +373,13 @@ Produced from the backend OpenAPI schema (`backend/scripts/generate_mcp_tools.py
 }
 ```
 
-`_in` (`path` | `query` | `body`) tells the executor where each param goes. `_meta`
-drives the actual HTTP call.
+`_in` (`path` | `query` | `body`) tells the executor where to put each param. `_meta`
+controls the HTTP call.
 
-`_meta` is optional. A plain MCP tool without it still works: the transport receives
-`ToolRequest.tool` (the tool name) and `ToolRequest.input` (the declared params, not split
-into query/body), with `method` and `path` empty. Route on those to call an MCP server:
+`_meta` is optional. A plain MCP tool without `_meta` also works. The transport receives
+`ToolRequest.tool` (the tool name) and `ToolRequest.input` (the declared params). The library
+does not split these params into query and body. The `method` and `path` values are empty.
+Use these values to send the call to an MCP server:
 
 ```ts
 transport: (req) =>
@@ -344,14 +389,15 @@ transport: (req) =>
 ```
 
 A plain MCP tool can be a form option `source` only if it has the MCP annotation
-`readOnlyHint: true`, since there's no HTTP method to show it is read-only.
+`readOnlyHint: true`. The reason is that a plain MCP tool has no HTTP method to show that
+it is read-only.
 
 ### `mcp-views.json` — which view renders a tool's result
 
-Maps a **tool name → a display spec**. An entry can be a fixed component, a generic
-`display` kind + `config`, or a set of `rules` chosen by the **response shape** (evaluated
-*after* the tool returns). A special `_default` entry is the registry-wide fallback, so you
-don't have to register every tool.
+This file maps a **tool name → a display spec**. An entry can be a fixed component, a generic
+`display` kind + `config`, or a set of `rules`. The library selects a rule by the **response
+shape**. It evaluates the rules *after* the tool returns. A special `_default` entry is the
+fallback for the full registry. Thus, you do not have to register every tool.
 
 ```jsonc
 {
@@ -382,12 +428,13 @@ don't have to register every tool.
 }
 ```
 
-**`component` vs `display`** — both are just **names the UI adapter resolves to a component**
-(`component` = your bespoke domain view; `display` = a reusable generic kind). The framework
-ships **no** view/display components — you register them (drop files in the view folder, or
-pass an overrides map). Unresolved names fall back to a built-in raw-JSON renderer.
+**`component` vs `display`** — both are only **names that the UI adapter resolves to a component**.
+`component` is your custom domain view. `display` is a generic kind that you can use again.
+The framework supplies **no** view or display components. You must register them: put files
+in the view folder, or give an overrides map. If the adapter cannot resolve a name, it uses a
+built-in raw-JSON renderer.
 
-**`when` shape DSL** (rules are evaluated top-down; put the most specific first):
+**`when` shape DSL** (the library evaluates the rules from top to bottom; put the most specific rule first):
 
 | `when` | matches |
 |--------|---------|
@@ -402,8 +449,9 @@ pass an overrides map). Unresolved names fall back to a built-in raw-JSON render
 
 ### `mcp-flows.json` — compose tools into a wizard (pseudo-MCP)
 
-A flow is an ordered list of steps. It's advertised to the LLM as a **single pseudo-MCP
-tool**; when "called", the framework hijacks the UI and runs the wizard.
+A flow is an ordered list of steps. The library gives a flow to the LLM as a **single
+pseudo-MCP tool**. When the LLM calls this tool, the framework takes control of the UI and
+runs the wizard.
 
 ```jsonc
 {
@@ -451,47 +499,49 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
 | `select` | user picks from a prior result array (`from`) → `selection`; `label` says how a row reads (`"{carrier} · {price} EUR"`, or one field's path) |
 | `form`   | collects/edits inputs (schema-derived from the tool)|
 
-**Reads vs writes.** `currentStep()` sets `readOnly: false` on a step whose tool can change
-data (anything but `GET` or a tool annotated `readOnlyHint: true`); confirm before running
-those. `autoRun` only takes effect on read-only steps. On a write it is ignored and the step
-waits for a click, because a re-render or React StrictMode would otherwise run it twice
-without the user seeing it. A `POST` that only calculates, like the rate quote above, can
-auto-run once its tool has `"annotations": { "readOnlyHint": true }` in `mcp-tools.json`.
-A read also waits while a required input is missing, and shows a form for it instead.
+**Reads vs writes.** `currentStep()` sets `readOnly: false` on a step if its tool can change
+data. A tool can change data if it is not `GET` and does not have the annotation
+`readOnlyHint: true`. Confirm these steps before you run them. `autoRun` has an effect only
+on read-only steps. On a write step, the library ignores `autoRun`, and the step waits for a
+click. Without this rule, a re-render or React StrictMode can run the step two times. The user
+does not see the second run. A `POST` that only calculates (example: the rate quote above) can
+run automatically. For this, its tool must have `"annotations": { "readOnlyHint": true }` in
+`mcp-tools.json`. A read step also waits while a required input is missing. In this
+condition, the step shows a form for the input.
 
 **Model procedures read first and write last.** In a `{ procedure: [...] }` intent, every
-step before the last must be read-only: searches and lookups gather the data, the user fills
-in the fields, and only the final step, which the user confirms, changes data.
-`buildWizard` rejects a procedure with a write in the middle. Flows you author in
-`mcp-flows.json` are trusted and have no ordering rule.
+step before the last step must be read-only. Searches and lookups get the data. The user fills
+in the fields. Only the final step changes data, and the user confirms that step.
+`buildWizard` rejects a procedure that has a write step in the middle. Flows that you write in
+`mcp-flows.json` are trusted. These flows have no ordering rule.
 
-When a user genuinely needs to change something mid-flow, such as adding a refund reason
-that doesn't exist yet, list that tool in the host config:
+Sometimes a user really must change data in the middle of a flow. Example: the user adds a
+refund reason that does not exist yet. For this condition, list that tool in the host config:
 
 ```ts
 configureMcpCore({ transport, allowMidFlowWrites: ["create_refund_reason"] });
 ```
 
-The model can then put `create_refund_reason` before the final refund step. It still
-waits for the user's click, and `readOnly: false` on its step tells your UI to confirm it.
-This is a host setting rather than a flag on the procedure because the procedure comes from
-the model; if it could allow mid-flow writes itself, an injected prompt could slip one in.
+The model can then put `create_refund_reason` before the final refund step. This step still
+waits for the user to click. `readOnly: false` on its step tells your UI to confirm it.
+This is a host setting and not a flag on the procedure, because the procedure comes from
+the model. If the procedure could allow mid-flow writes itself, an injected prompt could add one.
 
-**Reference syntax** — wire data between steps:
+**Reference syntax** — use these references to connect data between steps:
 `$.<stepId>.(input | result | selection).<field>` · `$.params.input.<field>` for the flow's
-entry params. Anything not a `$.`-ref is a literal. Inputs not explicitly mapped are
-**auto-carried by name** from the entry params.
+entry params. A value that is not a `$.`-ref is a literal. If you do not map an input
+explicitly, the library **copies it automatically by name** from the entry params.
 
-**Submit → Next** is automatic: the **last** step's button is `submitLabel` (default
-"Submit"); every earlier step is `nextLabel` (default "Next"). A single tool is just a
-one-step flow → "Submit". No UI branching.
+**Submit → Next** is automatic. The button on the **last** step shows `submitLabel` (default
+"Submit"). The button on each earlier step shows `nextLabel` (default "Next"). A single tool
+is a one-step flow, so its button shows "Submit". The UI has no branches for this.
 
 ---
 
 ## 2. Setup (register once, on import)
 
-The host app wires the JSON locations + a transport (core) and the view folder (React).
-See `src/lib/toolRegistry.tsx`:
+The host app sets the JSON locations and a transport (core). It also sets the view folder (React).
+Refer to `src/lib/toolRegistry.tsx`:
 
 ```ts
 import { apiRequest } from "@/api/http";
@@ -535,8 +585,8 @@ configureMcpReact({
 });
 ```
 
-In Vue, the `McpView` plugin registers the views the same way and makes `<McpToolForm>`
-and `<McpWizardRunner>` available in every template (or import `ToolForm`/`WizardRunner`):
+In Vue, the `McpView` plugin registers the views in the same way. It also makes `<McpToolForm>`
+and `<McpWizardRunner>` available in each template. You can also import `ToolForm`/`WizardRunner`:
 
 ```ts
 import { McpView } from "@zawmoelwin/mcp-view/vue";
@@ -546,33 +596,34 @@ createApp(App)
   .mount("#app");
 ```
 
-`configureMcpCore` resolves with `{ failed }`, the config URLs that couldn't be loaded.
-It never rejects, so calling it without `await` is safe. A failed file serves empty data
-(no tools, views or flows) and is retried on the next load, so show the user an error
-instead of an empty app:
+`configureMcpCore` resolves with `{ failed }`. This value contains the config URLs that the
+library could not load. `configureMcpCore` never rejects, so you can safely call it without
+`await`. A failed file gives empty data (no tools, views or flows). The library tries to load
+the file again on the next load. Thus, show an error to the user instead of an empty app:
 
 ```ts
 const { failed } = await setup;
 if (failed.length > 0) showBanner(`Couldn't load ${failed.join(", ")}; retrying on next use.`);
 ```
 
-If the core is reconfigured while a tool call is loading its definition, that call
-rejects. Retry after the new configuration finishes loading.
+If you configure the core again while a tool call loads its definition, that call
+rejects. Retry the call after the new configuration completes loading.
 
 ### Authentication
 
 Supply your own authentication function as `auth`. It receives the prepared payload and returns
-**`{ header, payload }`**. It can obtain credentials, add timestamps or other fields,
-reorder the payload, serialize it, and sign it according to your server's protocol.
-Both synchronous and asynchronous functions work. No session, cookie, browser storage,
-or particular authentication scheme is required.
+**`{ header, payload }`**. The function can get credentials and add timestamps or other fields.
+It can also reorder, serialize and sign the payload according to the protocol of your server.
+Synchronous and asynchronous functions both work. The library does not require a session,
+a cookie, browser storage, or a specific authentication scheme.
 
-The library fills and encodes the path and routes declared inputs into query/body
-before calling `auth(payload, { tool, method, path, query, idempotencyKey })`. The first
-argument is the request body, or `null` when there is no body. The second argument provides
-context for schemes that also sign the method, path, query or `Idempotency-Key` (present
-only when the call has one). `tool` is the tool's name; a plain MCP tool has an empty
-`method` and `path`, so a signer for your HTTP API can skip it with `if (!request.path)`.
+Before the library calls `auth(payload, { tool, method, path, query, idempotencyKey })`, it
+fills and encodes the path. It also puts the declared inputs into query or body. The first
+argument is the request body, or `null` if there is no body. The second argument gives
+context for schemes that also sign the method, path, query or `Idempotency-Key`. The
+`Idempotency-Key` is present only when the call has one. `tool` is the name of the tool.
+A plain MCP tool has an empty `method` and `path`. Thus, a signer for your HTTP API can skip
+a plain MCP tool with `if (!request.path)`.
 
 ```ts
 import { configureMcpCore } from "@zawmoelwin/mcp-view/core";
@@ -584,8 +635,8 @@ await configureMcpCore({
 });
 ```
 
-Immediately before the transport call, the framework runs a per-call `authHook()`.
-It captures the prepared payload and wraps your function. The flow is equivalent to:
+Immediately before the transport call, the framework runs an `authHook()` for each call.
+This hook captures the prepared payload and wraps your function. The flow is equivalent to this code:
 
 ```ts
 const authHook = async () => {
@@ -601,13 +652,13 @@ await transport({
 });
 ```
 
-You implement `userAuth`; the framework creates and calls `authHook()` for each tool
-request. Your function also receives method, path, and query as its second argument
-when needed. You control obtaining credentials, adding fields, sorting, signing, and
-serializing. The framework only checks that the result contains `header` and `payload`
-and forwards both values unchanged.
+You write `userAuth`. The framework creates and calls `authHook()` for each tool
+request. If necessary, your function also receives method, path, and query as its second
+argument. You control how to get credentials, add fields, sort, sign, and serialize.
+The framework only makes sure that the result contains `header` and `payload`.
+Then it forwards both values without changes.
 
-If authentication does not change the payload, return it unchanged:
+If authentication does not change the payload, return the payload without changes:
 
 ```ts
 auth: async (payload) => {
@@ -616,7 +667,7 @@ auth: async (payload) => {
 },
 ```
 
-When your server requires a modified or specially ordered payload, prepare and sign
+If your server requires a changed or specially ordered payload, prepare and sign
 the final representation in the hook:
 
 ```ts
@@ -628,50 +679,52 @@ auth: async (payload, request) => {
 ```
 
 `getHeaders`, `preparePayload`, and `signPayload` above are application functions. The
-library supplies no signing algorithm. For calls without a body, preserve `null` unless
+library does not supply a signing algorithm. For calls without a body, keep `null` unless
 your server explicitly requires a payload.
 
-The returned `header` becomes **`ToolRequest.headers`**, and the returned `payload`
-replaces **`ToolRequest.body`**. The transport receives those final values directly;
-there is no separate `request.auth` field. Return the header value your network client
-expects and always return the final payload. The result is generated for each tool
-call, including dropdown searches and pagination, and is not cached or filtered again.
+The returned `header` becomes **`ToolRequest.headers`**. The returned `payload`
+replaces **`ToolRequest.body`**. The transport receives these final values directly.
+There is no separate `request.auth` field. Return the header value that your network client
+expects. Always return the final payload. The library generates the result for each tool
+call, including dropdown searches and pagination. It does not cache the result or filter it again.
 
-Header and payload values are typed as `unknown`: their formats belong to your
-application and network client. Payloads may be objects, serialized strings, arrays,
-binary data, or another client-supported value. The library preserves them unchanged.
-If you return a string to control exact ordering or
-formatting, the transport must send that string directly instead of serializing it
-again. For a JSON-only API, a fetch-based transport can handle its body like this:
+Header and payload values have the type `unknown`. Their formats belong to your
+application and network client. A payload can be an object, a serialized string, an array,
+binary data, or another value that the client supports. The library keeps these values
+without changes. You can return a string to control exact ordering or formatting. In this
+case, the transport must send that string directly and must not serialize it again.
+For a JSON-only API, a fetch-based transport can process its body as follows:
 
 ```ts
 body: body === null ? undefined : typeof body === "string" ? body : JSON.stringify(body),
 ```
 
-The transport must forward `headers` to its HTTP client too. If a signature includes
-the full URL or query encoding, use the same representation in the signer and transport;
-the core supplies the resolved path and structured query, not a final network URL.
+The transport must also forward `headers` to its HTTP client. A signature can include
+the full URL or the query encoding. In this case, use the same representation in the signer
+and the transport. The core supplies the resolved path and the structured query. It does not
+supply a final network URL.
 
-If your auth function throws, rejects, or omits its required return fields, the tool call rejects
-without invoking the transport.
-Reconfiguring while authentication is pending also rejects the old tool call.
-Configuration-file downloads continue to use ordinary `fetch`; this callback applies
-to tool calls and does not change those downloads. A download that returns 200 without
-its key (`tools`, `views` or `flows`), such as a gateway's `{"error":"unauthorized"}`, counts
-as failed and is retried on the next load. If the files need credentials, import them and
-pass them inline instead of as URLs.
+If your auth function throws, rejects, or does not return its required fields, the tool call
+rejects. In this case, the library does not call the transport.
+If you configure the library again while authentication is pending, the old tool call also rejects.
+Downloads of configuration files continue to use ordinary `fetch`. This callback applies
+to tool calls and does not change those downloads. A download can return 200 without
+its key (`tools`, `views` or `flows`). Example: a gateway returns `{"error":"unauthorized"}`.
+The library counts this download as failed and tries it again on the next load. If the files
+need credentials, import them and give them inline instead of as URLs.
 
-If the host's HTTP client already manages authentication, omit `auth` and keep using
-that client through `transport`. The original body is then used without adding headers.
-Obtaining and storing credentials, refreshing tokens when applicable, and retry policy
-remain under the host application's control.
+If the HTTP client of the host already manages authentication, do not set `auth`. Continue to
+use that client through `transport`. The library then uses the original body and adds no headers.
+The host application controls how to get and store credentials. It also controls token refresh
+(when applicable) and the retry policy.
 
 #### Expired tokens: retry with `reauth()`
 
-The headers and signature are computed once, before the transport runs, so a transport
-that retries a 401 must not resend `req` as it is: the token, timestamp or nonce is stale.
-The transport's second argument has `reauth()`, which runs `auth` again on a freshly built
-payload and returns the `{ headers, body }` to resend:
+The library calculates the headers and signature one time, before the transport runs.
+Thus, if a transport retries after a 401, it must not send `req` again without changes.
+The token, timestamp or nonce in `req` is stale. The second argument of the transport has
+`reauth()`. This function runs `auth` again on a newly built payload. It returns the
+`{ headers, body }` to send again:
 
 ```ts
 transport: async (req, { reauth, signal }) => {
@@ -685,55 +738,56 @@ transport: async (req, { reauth, signal }) => {
 },
 ```
 
-Pickers and auto-run steps call `auth` as soon as they render, so several calls can hit an
-expired token at once. Have them wait on one refresh promise rather than each starting
-their own. Without `auth`, `reauth()` returns the original body and no headers. If the
-transport doesn't retry, the error reaches the form or picker, and the user can retry
-there: each retry runs `auth` again and keeps the same idempotency key.
+Pickers and auto-run steps call `auth` immediately when they are shown. Thus, several calls
+can get an expired token at the same time. Make these calls wait on one refresh promise.
+Do not let each call start its own refresh. Without `auth`, `reauth()` returns the original
+body and no headers. If the transport does not retry, the error goes to the form or picker.
+The user can then retry there. Each retry runs `auth` again and keeps the same idempotency key.
 
 #### Cancelling calls: `signal`
 
-Pass an `AbortSignal` to cancel a call: `executeTool(name, input, { signal })`. It reaches
-`auth` (as `request.signal`) and the transport (as `context.signal`), so pass it on to your
-HTTP client. Once the signal is aborted, `executeTool` rejects with its reason, even if the
-transport ignored it and resolved later. A late result can't land after a logout or user
-switch.
+To cancel a call, pass an `AbortSignal`: `executeTool(name, input, { signal })`. The signal
+goes to `auth` (as `request.signal`) and to the transport (as `context.signal`). Pass it on to
+your HTTP client also. After the signal aborts, `executeTool` rejects with the reason of the
+signal. This is also true if the transport ignored the signal and resolved later. Thus, a late
+result cannot arrive after a logout or a user switch.
 
-The library cancels its own calls too: the option picker cancels a page that a newer
-search or parent change replaced, and `WizardRunner` cancels its calls when it unmounts.
-On logout or a user switch, unmount (or re-key) the runners and forms. For calls you make
-yourself, abort their controller.
+The library also cancels its own calls. The option picker cancels a page when a newer
+search or parent change replaces it. `WizardRunner` cancels its calls when it unmounts.
+On logout or a user switch, unmount (or re-key) the runners and forms. For the calls that you
+make yourself, abort their controller.
 
 ### JavaScript runtimes and mobile apps
 
-The core uses no `window`, `document`, or browser storage APIs. A mobile JavaScript app
-can supply its own `auth` function and `transport`, using its platform's network client,
-secure storage, or native SDK. Import `@zawmoelwin/mcp-view/core` to use execution, form
-option loading, and wizard state without a web UI adapter.
+The core does not use `window`, `document`, or browser storage APIs. A mobile JavaScript
+app can supply its own `auth` function and `transport`. These functions can use the
+network client, the secure storage, or the native SDK of the platform. Import
+`@zawmoelwin/mcp-view/core` to use execution, form option loading, and wizard state
+without a web UI adapter.
 
-`tools`, `views`, and `flows` each accept either a URL or the data itself. Passing the
-data (for example, JSON bundled with the app) skips `fetch` entirely:
+`tools`, `views`, and `flows` each accept a URL or the data itself. If you give the data
+(for example, JSON bundled with the app), the core does not use `fetch`:
 
 ```ts
 import tools from "./mcp-tools.json";
 configureMcpCore({ tools: tools.tools, views: {}, flows: {}, transport });
 ```
 
-URLs are loaded with the global `fetch`; in a runtime without a browser page origin, use
-absolute URLs instead of the default `/mcp-*.json` paths.
+The core loads URLs with the global `fetch`. In a runtime without a browser page origin,
+use absolute URLs. Do not use the default `/mcp-*.json` paths.
 
-The supplied React and Vue result views render HTML elements. A native mobile UI needs an
-adapter that renders `currentStep()` and `FormSpec` using native controls and feeds
+The supplied React and Vue result views show HTML elements. A native mobile UI needs an
+adapter. The adapter shows `currentStep()` and `FormSpec` with native controls. It sends
 completed steps back through `advanceWith()`. A mobile WebView can use the web adapters.
 
 #### Mobile example
 
-Configure the core once during application startup, before opening your native screens.
-Here, `getAuthData` and `mobileRequest` are functions supplied by your mobile application.
-They can use native secure storage, a credential endpoint, or an SDK; their implementation
-depends on your server. `getAuthData` returns `{ header, payload }`. `mobileRequest`
-receives the complete `ToolRequest` with the final `headers` and `body` and forwards
-those values to the actual network call.
+Configure the core one time during application startup. Do this before you open your
+native screens. In this example, your mobile application supplies the functions
+`getAuthData` and `mobileRequest`. They can use native secure storage, a credential
+endpoint, or an SDK. Their implementation depends on your server. `getAuthData` returns
+`{ header, payload }`. `mobileRequest` receives the complete `ToolRequest` with the final
+`headers` and `body`. It sends those values to the actual network call.
 
 ```ts
 // mobileMcp.ts
@@ -751,12 +805,13 @@ export async function initializeMobileMcp() {
 }
 ```
 
-The URLs above must serve the configuration JSON using the runtime's `fetch`. Set them
-to your own endpoints. A tool's `_meta.path` is passed to `mobileRequest`; that function
-owns the API base URL and network handling for tool calls.
+The URLs above must serve the configuration JSON through the `fetch` of the runtime. Set
+them to your own endpoints. The core passes the `_meta.path` of a tool to `mobileRequest`.
+That function owns the API base URL and the network handling for tool calls.
 
-After `initializeMobileMcp()` resolves, a native screen can use the following controller.
-This example assumes your tools JSON declares `get_order` with an integer `order_id`.
+After `initializeMobileMcp()` resolves, a native screen can use the controller that
+follows. This example assumes that your tools JSON declares `get_order` with an integer
+`order_id`.
 
 ```ts
 // orderForm.ts
@@ -802,21 +857,21 @@ export function createOrderScreen(
 }
 ```
 
-Create a controller with `createOrderScreen(renderWizard, renderSubmission)` when
-opening the native screen. Its submission callback includes the state update, so
-overlapping calls cannot advance the workflow twice. `controller.run(values)` starts
-submission; a call made while one is pending rejects with `SubmissionPendingError` and
-sends nothing. Disable your controls while `pending` is true so users can't trigger it,
-and handle rejections in your screen's event handler; `renderSubmission`
-also receives the error and pending status for display and disabling controls.
+Create a controller with `createOrderScreen(renderWizard, renderSubmission)` when you
+open the native screen. Its submission callback includes the state update. Thus,
+overlapping calls cannot advance the workflow two times. `controller.run(values)` starts
+a submission. If you make a call while a submission is pending, the call rejects with
+`SubmissionPendingError` and sends nothing. Disable your controls while `pending` is true.
+This prevents a new submission from the user. Handle rejections in the event handler of
+your screen. `renderSubmission` also receives the error and the pending status. Use them
+to show the error and to disable controls.
 
-In `renderWizard`, read `currentStep(state)`.
-Render `step.form.fields` with native controls, prefill them from `step.inputs`, and
-use `step.action.label` for the submit button. Validate the native inputs, then call
-`controller.run(values)`.
-When `state.status` becomes `"done"`, display `state.context.get_order.result`.
-Disable submission while the call is pending and show rejected errors in the screen.
-For multi-step flows, render `selectFrom` with a native picker and pass its choice to
+In `renderWizard`, read `currentStep(state)`. Show `step.form.fields` with native
+controls. Prefill them from `step.inputs`. Use `step.action.label` for the submit button.
+Validate the native inputs, then call `controller.run(values)`.
+When `state.status` becomes `"done"`, show `state.context.get_order.result`.
+Disable submission while the call is pending. Show rejected errors in the screen.
+For multi-step flows, show `selectFrom` with a native picker. Pass the selection to
 `advanceWith(state, { selection: chosen }, step.stepId)`.
 
 ---
@@ -825,8 +880,8 @@ For multi-step flows, render `selectFrom` with a native picker and pass its choi
 
 ### Render a tool's result
 
-Picks the view from the (expanded) `mcp-views.json` entry
-*after* the response is known, and passes `config` through:
+`getToolDisplay` selects the view from the (expanded) `mcp-views.json` entry
+*after* the response is known. It passes `config` through:
 
 ```tsx
 import { getToolDisplay } from "@/lib/mcp-framework/react";
@@ -841,16 +896,18 @@ return <Component toolName={toolName} input={input} result={result} config={conf
    ```tsx
    export default function FooToolView({ result }: { result: unknown }) { /* ... */ }
    ```
-2. Add to `public/mcp-views.json`: `"some_tool": { "component": "FooToolView" }`.
+2. Add this entry to `public/mcp-views.json`: `"some_tool": { "component": "FooToolView" }`.
 
-Done — the glob picks it up; no edits to the framework or setup.
+No more steps are necessary. The glob finds the new view. You do not edit the framework
+or the setup.
 
 ### Generate a single-step form (`x-source`)
 
-The LLM builds the form; `ToolForm` only draws it. For each param, the LLM reads the type
-and any `x-source`, calls the source tool, and decides the field: an array of IDs becomes
-a `multiselect`, an enum a `select`, and so on, with human-readable labels. It sends the
-result as a `form` intent:
+The LLM builds the form. `ToolForm` only shows it. For each param, the LLM reads the type
+and any `x-source`. Then the LLM calls the source tool and decides the field type.
+Example: an array of IDs becomes a `multiselect`, and an enum becomes a `select`. Other
+types follow the same method. The LLM uses human-readable labels. It sends the result as
+a `form` intent:
 
 ```jsonc
 {
@@ -879,40 +936,45 @@ result as a `form` intent:
 | `date`, `datetime` | Date / date-time input; a datetime is sent as an ISO timestamp (UTC) |
 | `json` | Editable JSON text box (for object params the LLM filled in) |
 
-**Inline `options` vs `source`:** inline options are searched and paged in the browser.
-Use `source` when the list is too long to inline or depends on another field: the UI calls
-the tool with the search text (only if `search` is set) and page (only if `paging` is set), and re-fetches when a `$.field` in `params`
-changes (clearing the stale choice). `value` and `label` accept dotted paths
-(`"customer.id"`), and `label` can be a template like `"{sku} · {customer.name}"`. If the
-rows aren't the response itself or under `items`/`data`/`results`/`rows`, set `list` to
-their path, e.g. `"list": "data.customers"`. `paging.style` is `"page"` (1-based, default) or `"offset"` (needs
-`size`).
+**Inline `options` vs `source`:** The browser searches and pages inline options.
+Use `source` when the list is too long to put inline. Also use `source` when the list
+depends on another field. The UI calls the tool with the search text (only if `search` is
+set) and the page (only if `paging` is set). The UI fetches the options again when a
+`$.field` in `params` changes. This clears the stale selection. `value` and `label` accept
+dotted paths (`"customer.id"`). `label` can also be a template. Example:
+`"{sku} · {customer.name}"`. The rows can be the response itself, or they can be under
+`items`/`data`/`results`/`rows`. If they are not, set `list` to their path. Example:
+`"list": "data.customers"`. `paging.style` is `"page"` (1-based, the default) or
+`"offset"`. The `"offset"` style needs `size`.
 
-A `source` tool must be read-only: `_meta.method` is `GET`, or the tool has the MCP
-annotation `readOnlyHint: true` (for example, a `POST /search` endpoint). Options load as
-soon as the form renders, without a click, so a manipulated `FormSpec` must not be able to
-trigger a write. Other tools are refused with an error shown in the picker.
+A `source` tool must be read-only. This means that `_meta.method` is `GET`, or that the
+tool has the MCP annotation `readOnlyHint: true` (for example, a `POST /search` endpoint).
+Options load immediately when the form shows, without a click. Thus, a manipulated
+`FormSpec` must not be able to start a write. `loadOptions` refuses other tools, and the picker
+shows the error.
 
-Values in `initial` that have no matching field (for example, params the model put in the
-intent) are still submitted, so `ToolForm` lists them read-only under "Also sent". The
-user sees everything the call will receive.
+Values in `initial` that have no matching field are still submitted. Example: params that
+the model put in the intent. Thus, `ToolForm` shows them as read-only values under
+"Also sent". The user sees all the values that the call will receive.
 
-The spec's labels come from the model, so they can't be trusted to describe the action (a
-refund could be labelled "Search"). `ToolForm` always shows the real tool name and its
-description from `mcp-tools.json`. For a tool that isn't read-only, the first submit
-asks for confirmation and the second runs it; editing a value withdraws the
-confirmation. Pass `confirmWrites={false}` to skip this.
+The labels in the spec come from the model. Thus, you cannot trust them to describe the
+action. Example: a refund can have the label "Search". `ToolForm` always shows the real
+tool name and its description from `mcp-tools.json`. For a tool that is not read-only,
+the first submit asks for confirmation. The second submit runs the tool. If the user edits
+a value, the form removes the confirmation. Pass `confirmWrites={false}` to skip this
+confirmation.
 
-After a successful submit the form locks and shows "Submitted", so a second click can't
-repeat the action. A failed submit stays editable for a retry. Pass `allowResubmit` for
-forms meant to run repeatedly, such as a search.
+After a successful submit, the form locks and shows "Submitted". Thus, a second click
+cannot repeat the action. After a failed submit, the form stays editable for a retry.
+Pass `allowResubmit` for forms that must run more than one time, such as a search.
 
-`onSubmit` also receives an `idempotencyKey`. Pass it to `executeTool`; it reaches the
-transport as `ToolRequest.idempotencyKey`, to send as an `Idempotency-Key` header. The key
-stays the same when the user retries after a failure and changes when they edit a value,
-so the backend can store keys it has processed and drop repeats. This covers what the
-client can't see: a request that reached the server before the network failed, transport
-retries, or a second tab. For non-form calls, create one with `newIdempotencyKey()`.
+`onSubmit` also receives an `idempotencyKey`. Pass it to `executeTool`. The key reaches
+the transport as `ToolRequest.idempotencyKey`. The transport can then send it as an
+`Idempotency-Key` header. The key stays the same when the user retries after a failure.
+The key changes when the user edits a value. Thus, the backend can store the keys that it
+processed and ignore repeated requests. This covers cases that the client cannot see:
+a request that reached the server before the network failed, transport retries, or a
+second tab. For calls that are not form calls, create a key with `newIdempotencyKey()`.
 
 ```tsx
 import { buildWizard, currentStep, executeTool } from "@/lib/mcp-framework/core";
@@ -927,28 +989,29 @@ const step = currentStep(buildWizard(intent));   // intent = { form: {...}, para
 />
 ```
 
-Changing the contents of `spec` or `initial` resets the form, including its option lists
-and JSON editors. Recreating equivalent objects preserves edits.
+If you change the contents of `spec` or `initial`, the form resets. This includes its
+option lists and JSON editors. If you recreate equivalent objects, the form keeps the edits.
 
-`ToolForm` disables its fields and submit button while `onSubmit` is pending, preventing
-overlapping submissions. Return or await the actual request promise from `onSubmit` so
-the form stays disabled until it finishes. Controls are re-enabled afterward; rejected
-or thrown errors appear in the form, preserving the entered values for a retry.
-It uses the shared core submission controller described below.
+`ToolForm` disables its fields and submit button while `onSubmit` is pending. This
+prevents overlapping submissions. Return or await the actual request promise from
+`onSubmit`. Then the form stays disabled until the request finishes. After the request,
+the form enables the controls again. Rejected or thrown errors appear in the form. The
+form keeps the entered values for a retry.
+`ToolForm` uses the shared core submission controller. Refer to the description below.
 
 #### Your own field components
 
-`ToolForm` (and so `WizardRunner`) draws each field with a built-in input. To use your
-design system's components instead, register them by field type; unlisted types keep the
-built-in ones:
+`ToolForm` (and thus `WizardRunner`) shows each field with a built-in input. To use the
+components of your design system, register them by field type. Types that you do not
+register keep the built-in components:
 
 ```ts
 configureMcpReact({ viewModules, fields: { multiselect: MyMultiSelect, select: MySelect } });
 // Vue: app.use(McpView, { viewModules, fields: { multiselect: MyMultiSelect } })
 ```
 
-Each gets `FieldComponentProps`. The capability flags come from the field's `source`
-(from `x-source` or the LLM), so a component doesn't need to know the tool:
+Each component gets `FieldComponentProps`. The capability flags come from the `source` of
+the field (from `x-source` or the LLM). Thus, a component does not need to know the tool:
 
 | Prop | |
 |---|---|
@@ -967,18 +1030,20 @@ function MyMultiSelect({ field, value, onChange, load, canSearch, canPage, missi
 }
 ```
 
-Registered components replace the built-ins wherever a form renders: `ToolForm`, and
-every form step of `WizardRunner` (schema-built or LLM-built). A wizard `select` step,
-which picks rows from an earlier step's result, keeps its own list and doesn't use them.
-`__tests__/field-registry.test.tsx` runs a complete host setup: text, integer, select and
-multiselect components with search, "more" paging and a status filter.
+Registered components replace the built-in components in all locations where a form
+shows: `ToolForm`, and each form step of `WizardRunner` (schema-built or LLM-built).
+A wizard `select` step selects rows from the result of an earlier step. This step keeps
+its own list and does not use the registered components.
+`__tests__/field-registry.test.tsx` runs a complete host setup. The setup has text,
+integer, select and multiselect components with search, "more" paging and a status filter.
 
-`load` only calls read-only tools, and changing a field still clears the fields that
-depend on it. Pass `signal` and abort it when a newer search replaces a request.
+`load` calls only read-only tools. A change to a field still clears the fields that depend
+on it. Pass `signal`. Abort it when a newer search replaces a request.
 
 #### Without the LLM: `schemaToFormSpec(tool)`
 
-For a plain `{ tool_name }` call, build the form from the tool's `inputSchema` instead:
+For a plain `{ tool_name }` call, build the form from the `inputSchema` of the tool
+instead:
 
 ```tsx
 import { getMcpToolByName, schemaToFormSpec } from "@zawmoelwin/mcp-view/core";
@@ -987,27 +1052,30 @@ const spec = schemaToFormSpec(getMcpToolByName(intent.tool_name)!);
 <ToolForm spec={spec} initial={intent.params} onSubmit={...} />
 ```
 
-Each param becomes a field: `x-source` → a `select` (`multiselect` for arrays) that loads
-its options from the source tool, `enum` (or `items.enum`) → inline options, `integer` /
-`number` / `boolean` → that type, `format: "date"` / `"date-time"` → `date` / `datetime`, `object` and other arrays → `json`, anything else →
-`text`. `required`, `title` (label), `description` and `default` are carried over. With no
-LLM to pick the row fields, `x-source.value` defaults to `"id"` and `label` to the value
-field, so set `label` (a field or a `"{code} · {name}"` template) for readable choices.
-`x-source.search`, `paging` and `list` are carried over as they are. Fields come in
-dependency order: a field whose `x-source.params` reads `$.order_id` is placed after
-`order_id`, so the user picks the order before its lines (`sortByDependency(fields)` does
-this for any field list). Drop params you don't want shown (e.g. `cursor`, `limit`) by
-filtering `spec.fields`.
+Each param becomes a field. A param with `x-source` becomes a `select` (`multiselect` for
+arrays) that loads its options from the source tool. `enum` (or `items.enum`) becomes
+inline options. `integer` / `number` / `boolean` becomes that type.
+`format: "date"` / `"date-time"` becomes `date` / `datetime`. `object` and other arrays
+become `json`. All other params become `text`. `schemaToFormSpec` copies `required`,
+`title` (label), `description` and `default` to the field. There is no LLM to select the
+row fields. Thus, `x-source.value` defaults to `"id"`, and `label` defaults to the value
+field. Set `label` (a field or a `"{code} · {name}"` template) to get readable options.
+`schemaToFormSpec` copies `x-source.search`, `paging` and `list` without changes. Fields
+come in dependency order. Example: a field whose `x-source.params` reads `$.order_id`
+comes after `order_id`. Thus, the user selects the order before its lines.
+`sortByDependency(fields)` does this for any field list. To remove params that you do not
+want to show (for example, `cursor`, `limit`), filter `spec.fields`.
 
-`currentStep()` already does this for wizard steps, so you rarely call it yourself.
+`currentStep()` already does this for wizard steps. Thus, it is rarely necessary to call
+`schemaToFormSpec` yourself.
 
-For other UI frameworks, the logic lives in core: `loadOptions(source, values, { search, page })`,
+For other UI frameworks, the logic is in the core: `loadOptions(source, values, { search, page })`,
 `dependsOn(field)` and `missingDeps(field, values)`.
 
 ### Run an intent in chat: `WizardRunner`
 
-Hand each tool call from the model to `WizardRunner`. It decides, step by step, whether to
-show a form or a view, runs the tools, and renders each result with its view from
+Give each tool call from the model to `WizardRunner`. For each step, the runner decides
+to show a form or a view. It runs the tools. It shows each result with its view from
 `mcp-views.json`:
 
 ```tsx
@@ -1027,34 +1095,37 @@ import { WizardRunner } from "@zawmoelwin/mcp-view/react";
 | A write, a read missing input, or a `form` step | `ToolForm`: the step's own form, else one built by `schemaToFormSpec`. Writes ask for confirmation |
 | `select` | A picker over `selectFrom`; each row reads as the step's `label` template, else its `label`, `name`, `title`, …, `sku` or `id` (`step.selectLabels`) |
 
-Inputs wired from an earlier step (`"order_id": "$.order.result.id"`) are fixed: the form
-lists them read-only under "Also sent" instead of as editable fields. Values the model put in
-the intent stay editable. A procedure that writes before its last step is refused with an
-error in place of the wizard. `onDone` fires once, when the last step completes. The runner
-has no cancel button or chrome; render those around it.
+Inputs that come from an earlier step (`"order_id": "$.order.result.id"`) are fixed. The
+form shows them as read-only values under "Also sent". It does not show them as editable
+fields. Values that the model put in the intent stay editable. If a procedure writes
+before its last step, the runner refuses it. The runner then shows an error in place of
+the wizard. `onDone` fires one time, when the last step completes. The runner has no
+cancel button and no chrome. Show these items around the runner.
 
-**Newest wins.** When a runner mounts, older unfinished runners freeze in place: their
-inputs and buttons are disabled and they say a newer request replaced them, so the user
-can't submit a form the chat has moved past. A request already in flight still completes.
-This needs no code from you. It assumes one live tool call at a time: turn off parallel
-tool use in your model call, and when a task needs several tools, have the model call a
-flow or a procedure instead.
+**Newest wins.** When a runner mounts, older runners that are not finished freeze in
+place. Their inputs and buttons are disabled. They show a message that a newer request
+replaced them. Thus, the user cannot submit a form that the chat has moved past. A
+request that is already in flight still completes. You do not need to write code for
+this. This behavior assumes one live tool call at a time. Turn off parallel tool use in
+your model call. When a task needs several tools, tell the model to call a flow or a
+procedure instead.
 
-The runner can't see your chat, so if the user just types instead of finishing, it stays
-live. Close the call for the model (the API needs a result before the next message), and
-if `onDone` still fires later, tell the model: the write happened. Never drop a late
-`onDone`. `examples/shared/chat.ts` does both.
+The runner cannot see your chat. If the user only types a message and does not finish
+the wizard, the runner stays live. Close the tool call for the model, because the API
+needs a result before the next message. If `onDone` fires after this, tell the model that
+the write occurred. Do not ignore a late `onDone`. `examples/shared/chat.ts` does both.
 
-**Back.** The whole wizard is built up front, and nothing changes data until the last
-step is sent, so the user can go back. A Back button returns to the previous step they
-answered, with their answer filled in (the form's values, or the picked row). Steps
-that ran by themselves are passed over and run again on the way forward, with whatever
-the user changed. Later steps are dropped; their reads repeat. Back is not offered
-past a step that already wrote (a mid-flow write in `allowMidFlowWrites`), since
-redoing it would write twice, nor after the last step is sent.
+**Back.** The runner builds the full wizard at the start. Nothing changes data until the
+user sends the last step. Thus, the user can go back. A Back button returns to the
+previous step that the user answered. That step shows the answer of the user (the form
+values, or the selected row). The wizard skips the steps that ran automatically. It runs
+them again on the way forward, with the changes from the user. The wizard removes the
+later steps, and their reads run again. Back is not available past a step that already
+wrote (a mid-flow write in `allowMidFlowWrites`). A second run of that step would write
+two times. Back is also not available after the user sends the last step.
 
-In Vue, the same component takes the same props; `onDone` and `onSubmit` also work as
-`@done` and `@submit`:
+In Vue, the same component takes the same props. You can also use `@done` and `@submit`
+for `onDone` and `onSubmit`:
 
 ```vue
 <McpWizardRunner :key="block.id" :intent="{ tool_name: block.name, params: block.input }"
@@ -1063,10 +1134,11 @@ In Vue, the same component takes the same props; `onDone` and `onSubmit` also wo
 
 ### Customize the wizard
 
-What a wizard does comes from the JSON files; how it looks is yours, in four layers. All
-of them keep the wizard's safety rules: reads run once and never a write, writes run only
-on submit and after confirmation, Back never goes past a write or during a submit, a
-stale result never lands, `onDone` fires once.
+The JSON files set what a wizard does. You set how the wizard looks, in four layers. All
+layers keep the safety rules of the wizard:
+automatic steps are only reads, and each runs one time. Writes run only on submit and after
+confirmation. Back never goes past a write, and never operates during a submit. A stale
+result never goes into the wizard. `onDone` fires one time.
 
 | You want to change | Use | Code you write |
 |---|---|---|
@@ -1075,18 +1147,19 @@ stale result never lands, `onDone` fires once.
 | A **piece of the wizard**: its frame, row picker, form, loading/error, Back | `wizard: { Frame: MyFrame }`, or the `components` prop | One component per piece |
 | **All of it**: a stepper, a modal, your own layout | `useWizard(intent, { onDone })` | The markup, none of the rules |
 
-**1. Results.** A step shows its tool's result with the view `mcp-views.json` picks:
-`"get_order": { "component": "OrderDetailToolView" }`, or `rules` by shape
-(`when: "empty"`, `"array"`). A flow step can name one directly (`"view": "card-grid"`).
-A view gets `{ toolName, input, result, config }`; see "Add a new view". One view can
-serve several tools if it checks the shape: `examples/*/src/mcp-views/OrderDetailToolView`
-renders an order, and a refund receipt (`{ refund_id, … }`) in its own branch.
+**1. Results.** A step shows the result of its tool with the view that `mcp-views.json`
+selects. Example: `"get_order": { "component": "OrderDetailToolView" }`. You can also
+use `rules` by shape (`when: "empty"`, `"array"`). A flow step can name a view directly
+(`"view": "card-grid"`). A view gets `{ toolName, input, result, config }`. Refer to
+"Add a new view". One view can show the results of several tools if it checks the shape.
+Example: `examples/*/src/mcp-views/OrderDetailToolView` shows an order. It also shows a
+refund receipt (`{ refund_id, … }`) in a different branch.
 
-**2. Fields.** Register a component per field type (see "Your own field components") and
-every form uses it: `ToolForm`, each form step of a wizard, schema-built or model-built.
-For a paged list, keep every page request under one guard, the first page and each "Load
-more" alike, so a page answered after the search or a parent field changed can't land in
-the new list:
+**2. Fields.** Register a component for each field type (refer to "Your own field
+components"). Every form then uses that component: `ToolForm`, and each form step of a
+wizard, schema-built or model-built. For a paged list, put every page request under one
+guard. This includes the first page and each "Load more" request. Thus, a page that
+arrives after a change to the search or to a parent field cannot go into the new list:
 
 ```tsx
 const request = useRef({ id: 0, controller: null as AbortController | null });
@@ -1102,12 +1175,12 @@ const fetchPage = async (page: number) => {
 // when the query changes (or on unmount): request.current.id++; request.current.controller?.abort();
 ```
 
-`examples/react-app/src/fields/TagPicker.tsx` (and `TagPicker.vue`) is a complete
-multiselect: chips with remove buttons, search, filters, "Choose … first" while `missing`
-isn't empty, Load more, loading and error states.
+`examples/react-app/src/fields/TagPicker.tsx` (and `TagPicker.vue`) is a full
+multiselect. It has chips with remove buttons, search, and filters. It shows "Choose …
+first" while `missing` is not empty. It also has Load more, and loading and error states.
 
-**3. Pieces of the wizard.** `WizardRunner` is built from five pieces. Replace any of
-them app-wide, or for one runner (the prop wins over the app-wide ones):
+**3. Pieces of the wizard.** `WizardRunner` has five pieces. You can replace each piece
+for the full app or for one runner. The prop has priority over the app-wide pieces:
 
 ```ts
 configureMcpReact({ viewModules, fields, wizard: { Frame: StepFrame, Back: MyBack } });
@@ -1123,18 +1196,18 @@ configureMcpReact({ viewModules, fields, wizard: { Frame: StepFrame, Back: MyBac
 | `Status` | `loading`, `error`, `onRetry()` | "Loading…", or the error and Retry |
 | `Back` | `onBack()` | A Back button, shown only when allowed |
 
-A replaced `Form` must keep its own submission guard (`createSubmission`, below) and pass
-one idempotency key per set of values, reused on retry. In Vue, the pieces get the same
-props (`onPick`, `onSubmit`, `onRetry`, `onBack` as function props) and `Frame` a default
-slot. `examples/*/src/wizard/StepFrame` replaces the frame with a "Update Order Carrier ·
-step 2 of 5" header and keeps everything inside.
+A replaced `Form` must keep its own submission guard (`createSubmission`, below). It must
+send one idempotency key for each set of values, and use the same key again on retry. In
+Vue, the pieces get the same props (`onPick`, `onSubmit`, `onRetry`, `onBack` as function
+props). `Frame` also gets a default slot. `examples/*/src/wizard/StepFrame` replaces the
+frame with a "Update Order Carrier · step 2 of 5" header. It keeps all the content inside.
 
-Rows of a `select` step read as its `label` template (`"{carrier} · {price} EUR"`, or one
-field's path); without one, the first of `label`, `name`, `title`, …, `sku`, `id`. Model
-procedures can set `label` on a step too.
+The rows of a `select` step show its `label` template (`"{carrier} · {price} EUR"`, or
+the path of one field). If the step has no template, each row shows the first of `label`,
+`name`, `title`, …, `sku`, `id`. Model procedures can also set `label` on a step.
 
-**4. Everything.** `useWizard` is `WizardRunner` without the markup: the same behaviour,
-rendered by you.
+**4. Everything.** `useWizard` is `WizardRunner` without the markup. It has the same
+behaviour, but you write the markup.
 
 ```tsx
 import { useWizard } from "@zawmoelwin/mcp-view/react";   // Vue: the same, in setup()
@@ -1168,12 +1241,12 @@ function Stepper({ intent, onDone }) {
 | `canGoBack`, `back()` | Back: false and refused past a write, during a submit, or frozen |
 | `frozen`, `done` | A newer wizard replaced this one (`pick`, `submit`, `back` do nothing); the last step completed |
 
-Mount one per tool call, keyed by it, like `WizardRunner`: a new intent needs a new
-component. In Vue, `useWizard` returns a reactive object; read its fields in the
-template or in `computed`.
+Mount one component for each tool call, with the tool call as its key, as with
+`WizardRunner`. A new intent needs a new component. In Vue, `useWizard` returns a
+reactive object. Read its fields in the template or in `computed`.
 
-**Vue.** The same pieces and controller, in Vue syntax. `useWizard` goes in `setup()`;
-the controller is reactive, so its fields are read in the template:
+**Vue.** Vue uses the same pieces and controller, in Vue syntax. Put `useWizard` in
+`setup()`. The controller is reactive, so read its fields in the template:
 
 ```vue
 <script setup lang="ts">
@@ -1200,7 +1273,8 @@ const w = useWizard(props.intent, { onDone: (state) => { /* last step done */ } 
 </template>
 ```
 
-Replaced pieces work the same way, with Vue components. App-wide, in `main.ts`:
+Replaced pieces work the same way, with Vue components. To replace a piece for the full
+app, use `main.ts`:
 
 ```ts
 import StepFrame from "./wizard/StepFrame.vue";
@@ -1211,10 +1285,10 @@ app.use(McpView, {
 });
 ```
 
-Per runner, the same `components` prop:
+To replace a piece for one runner, use the same `components` prop:
 `<McpWizardRunner :components="{ SelectStep: CarrierCards }" />`.
 
-To drive the steps yourself, or in another framework, use the core directly:
+To control the steps yourself, or to use a different framework, use the core directly:
 
 ### Run a tool / flow from an LLM intent
 
@@ -1251,20 +1325,22 @@ state = goBack(state, step.stepId);
 ### Use a decision model (e.g. JEV) instead of an LLM
 
 A decision model such as [JEV](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-picks from a fixed list and returns typed values; it doesn't chat or analyse data. That
-covers apps that only run MCP tools, open wizards or menu links, and show pre-written
-reports:
+selects from a fixed list and returns typed values. It does not chat or analyse data.
+This is sufficient for apps that only run MCP tools, open wizards or menu links, and
+show pre-written reports:
 
-1. The backend gives the model the user's message and the choices: real tools,
+1. The backend gives the model the message of the user and the choices: real tools,
    `getFlowsAsTools()`, and report tools.
-2. The model returns an intent, e.g. `{ "tool_name": "sales_report", "params": { "month": "2026-10" } }`.
-3. The client runs it with `buildWizard(intent)` and `executeTool`, and renders the result
-   with `getToolDisplay` (tables and charts come from `mcp-views.json`, not the model).
-4. The result stays on the client. With an LLM it goes back into the chat history so the
-   model can analyse or chart it; a decision model never reads it, so don't send it.
+2. The model returns an intent. Example: `{ "tool_name": "sales_report", "params": { "month": "2026-10" } }`.
+3. The client runs the intent with `buildWizard(intent)` and `executeTool`. It shows the
+   result with `getToolDisplay`. The tables and charts come from `mcp-views.json`, not
+   from the model.
+4. The result stays on the client. With an LLM, the result goes back into the chat
+   history, so that the model can analyse or chart it. A decision model never reads the
+   result, so do not send it.
 
-Set this with `keepResultsLocal`, and route results through `resultForModel()` in your
-chat code so the same code works in both modes:
+Use `keepResultsLocal` to set this mode. Send the results through `resultForModel()` in
+your chat code. Thus, the same code works in both modes:
 
 ```ts
 configureMcpCore({ transport, keepResultsLocal: true });   // decision-model mode
@@ -1275,9 +1351,10 @@ const forModel = resultForModel(result);                    // undefined when ke
 if (forModel !== undefined) history.push({ role: "tool", content: forModel });
 ```
 
-Keeping results local means report data never reaches the model provider and requests
-don't grow with result size. The trade-off: questions about the data ("which region
-dropped most?") need a pre-written report tool or an LLM.
+When the results stay local, report data never goes to the model provider. Also, the
+size of the requests does not increase with the size of the results. The disadvantage:
+questions about the data ("which region dropped most?") need a pre-written report tool or
+an LLM.
 
 ### Advertise flows to the LLM (pseudo-MCP)
 
@@ -1291,19 +1368,21 @@ import { getFlowsAsTools } from "@/lib/mcp-framework/core";
 
 ### Guard submissions in Vue and custom UIs
 
-`createSubmission(action, onChange?)` creates a guard for one form or workflow. Its
-`run(...args)` method executes the action once at a time. A call made while one is
-still pending rejects with `SubmissionPendingError` and sends nothing, so a second
-caller with different values is never told they were saved; `state.error` is left
-alone for it. After settlement it allows a new attempt. The guard is the backstop: the
-UI should also prevent the second attempt by disabling controls from `state.pending`, as
-`ToolForm` does. Failures reject the promise and are exposed as `state.error`; pending status
-and errors are also sent to `onChange`. Wrap the whole operation, including advancing
-wizard state, inside the action. Keep the controller for the lifetime of that form.
+`createSubmission(action, onChange?)` makes a guard for one form or workflow. Its
+`run(...args)` method runs the action one call at a time. If a call occurs while a
+different call is pending, the new call rejects with `SubmissionPendingError`. It sends
+nothing. Thus, the guard never tells a second caller with different values that their
+values were saved. The guard does not change `state.error` for this rejected call. After
+the pending call settles, the guard allows a new attempt. The guard is the last
+protection. The UI should also prevent the second attempt. Disable the controls with
+`state.pending`, as `ToolForm` does. Failures reject the promise and show in
+`state.error`. The guard also sends the pending status and the errors to `onChange`. Put
+the full operation inside the action, including the change to the wizard state. Keep the
+controller for the full life of that form.
 
-React's `ToolForm` uses this controller internally. Both React and Vue provide
-`useSubmission(action)` for your own form markup, with the same `run` method and
-reactive `state`. For example:
+The React `ToolForm` uses this controller internally. React and Vue both supply
+`useSubmission(action)` for your own form markup. It has the same `run` method and a
+reactive `state`. Example:
 
 ```vue
 <script setup lang="ts">
@@ -1334,10 +1413,10 @@ function submit() {
 </template>
 ```
 
-Use a separate controller for every independent form or workflow. Direct `executeTool`
-calls remain independent; the library does not globally merge identical API requests.
-`advanceWith` rejects contributions to a completed wizard. A new workflow requires a
-new wizard state; prevent any further network calls once the current state is done.
+Use a different controller for each independent form or workflow. Direct `executeTool`
+calls stay independent. The library does not merge identical API requests globally.
+`advanceWith` rejects contributions to a completed wizard. A new workflow needs a new
+wizard state. When the current state is done, prevent all other network calls.
 
 ---
 
@@ -1360,8 +1439,9 @@ new wizard state; prevent any further network calls once the current state is do
   `isFlowTool(tool)`
 - types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, `AuthResult`, `SubmissionState`, …
 
-Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`, and the
-`groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.
+These items are deprecated. The library keeps them for compatibility:
+`getViewKey(toolName)`, `isFlowIntent(name)`, and the `groups` / `fallbackView` config
+options. Use `resolveView` / `getFlow` instead.
 
 **`react/`** (adapter)
 - `configureMcpReact(cfg)` — `cfg.fields` registers form field components by field type, `cfg.wizard` WizardRunner pieces app-wide
@@ -1385,20 +1465,20 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 
 ## 5. Porting to another UI framework
 
-Implement an adapter mirroring `react/`:
-1. a registry mapping component **names** → your framework's components,
+Write an adapter that has the same structure as `react/`:
+1. a registry that maps component **names** → the components of your framework,
 2. a resolver: `resolveView(toolName, result)` (from core) → name → component
    (`createRegistry()` in `core/registry.ts` does the name → component part),
-3. render `currentStep(state)` and call `advanceWith` on submit.
+3. a step that shows `currentStep(state)` and calls `advanceWith` on submit.
 
-`core/` — config, executor, wizard, dispatch — is reused verbatim.
+Use `core/` (config, executor, wizard, dispatch) again without changes.
 
 ---
 
 ## Tests
 
-Tests live in `__tests__/`. Core tests cover the wizard, dispatch, display resolution,
-execution, and option loading. `react-form.test.tsx` exercises the form in jsdom.
+The tests are in `__tests__/`. The core tests cover the wizard, dispatch, display
+resolution, execution, and option loading. `react-form.test.tsx` tests the form in jsdom.
 
 ```bash
 npm test
