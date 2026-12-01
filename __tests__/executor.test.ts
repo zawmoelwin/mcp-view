@@ -176,6 +176,53 @@ describe("executeTool", () => {
     expect(resultForModel({ rows: [1] })).toBeUndefined();
   });
 
+  describe("abort or reconfiguration while authentication yields, with no auth function", () => {
+    // Reading `status` queues the change as a microtask: it lands during the await on
+    // authentication, after every earlier check and before the transport would run.
+    const inputThat = (change: () => void) => ({
+      order_id: "1",
+      get status() {
+        queueMicrotask(change);
+        return "shipped";
+      },
+    });
+
+    it("an abort stops the write before the transport sees it", async () => {
+      const transport = vi.fn<Transport>(async () => "written");
+      await configureMcpCore({ tools: [tool], views: {}, flows: {}, transport });
+      const controller = new AbortController();
+      await expect(executeTool("update_order", inputThat(() => controller.abort()), { signal: controller.signal }))
+        .rejects.toThrow();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("a reconfiguration stops the write on both the old and the new transport", async () => {
+      const before = vi.fn<Transport>(async () => "written");
+      const after = vi.fn<Transport>(async () => "written");
+      await configureMcpCore({ tools: [tool], views: {}, flows: {}, transport: before });
+      const reconfigure = () => void configureMcpCore({ tools: [tool], views: {}, flows: {}, transport: after });
+      await expect(executeTool("update_order", inputThat(reconfigure))).rejects.toThrow("configuration changed");
+      expect(before).not.toHaveBeenCalled();
+      expect(after).not.toHaveBeenCalled();
+    });
+
+    it("reauth() rejects an abort that lands while it re-authenticates", async () => {
+      const controller = new AbortController();
+      let resent = false;
+      await configureMcpCore({
+        tools: [tool], views: {}, flows: {},
+        transport: async (_req, { reauth }) => {
+          queueMicrotask(() => controller.abort());
+          await reauth();
+          resent = true; // a transport would resend here
+          return "written";
+        },
+      });
+      await expect(executeTool("update_order", { order_id: "1", status: "shipped" }, { signal: controller.signal })).rejects.toThrow();
+      expect(resent).toBe(false);
+    });
+  });
+
   it("passes the idempotency key through to the transport", async () => {
     const calls = setup();
     await executeTool("update_order", { order_id: "7" }, { idempotencyKey: "k-1" });

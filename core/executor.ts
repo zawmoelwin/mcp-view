@@ -106,21 +106,33 @@ export async function executeTool(
     if (!result || typeof result !== "object" || !Object.hasOwn(result, "header") || !Object.hasOwn(result, "payload")) {
       throw new Error("Auth must return { header, payload }");
     }
-    if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
-    checkAborted(signal);
     return { headers: result.header, body: result.payload };
   };
+  // Authentication yields (even with no auth function, `await` does), and the caller can
+  // abort or the host reconfigure meanwhile. Check right before the transport runs, or a
+  // write goes out after cancellation, or on the old configuration.
+  const beforeTransport = () => {
+    if (config !== getCoreConfig()) throw new Error("MCP configuration changed during authentication; retry the call");
+    checkAborted(signal);
+  };
+  const reauth = async () => {
+    const again = await authenticate();
+    beforeTransport();
+    return again;
+  };
 
+  const authenticated = await authenticate();
+  beforeTransport();
   const request: ToolRequest = {
     tool: tool.name,
     input: declared,
     method,
     path: filledPath,
     query,
-    ...(await authenticate()),
+    ...authenticated,
     ...(idempotencyKey ? { idempotencyKey } : {}),
   };
-  const result = await transport(request, { reauth: authenticate, ...(signal ? { signal } : {}) });
+  const result = await transport(request, { reauth, ...(signal ? { signal } : {}) });
   // A transport that ignores the signal still resolves; its result must not reach a caller
   // that gave up (a logged-out user, an unmounted wizard).
   checkAborted(signal);
