@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { __primeFlowsForTest, __primeToolsForTest, configureMcpCore, getFlow } from "../core/config";
 import { buildWizard, flowToTool, getFlowsAsTools } from "../core/dispatch";
-import { currentStep } from "../core/wizard";
+import { createWizard, currentStep } from "../core/wizard";
 import type { FlowDef, McpToolMeta } from "../core/types";
 
 const flow: FlowDef = {
@@ -105,6 +105,17 @@ describe("pseudo-MCP dispatch", () => {
     const state = buildWizard({ form: { tool: "params", fields: [{ name: "customer_id", type: "integer" }] } });
     expect(state.flow.steps.map((step) => step.id)).toEqual(["form"]);
     expect(currentStep(state).toolName).toBe("params");
+  });
+
+  it("rejects a step whose form is for a different tool than the one it runs", () => {
+    // The form looks like a read (no confirmation) while the step would run the write.
+    expect(() => buildWizard({ procedure: [
+      { tool: "update_order", form: { tool: "get_customer", fields: [] } },
+    ] })).toThrow('step "update_order" runs update_order but its form is for get_customer; they must match');
+    expect(() => createWizard({ label: "f", steps: [{ id: "s", kind: "form", form: { tool: "get_customer", fields: [] } }] }))
+      .toThrow("runs no tool but its form is for get_customer");
+    expect(buildWizard({ procedure: [{ tool: "update_order", form: { tool: "update_order", fields: [] } }] }).flow.steps)
+      .toHaveLength(1);
   });
 
   it("still rejects duplicate explicit step ids", () => {

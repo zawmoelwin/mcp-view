@@ -32,12 +32,20 @@ export function createWizard(
   // Step ids key the context; a repeat would overwrite an earlier step's data,
   // and "params" would overwrite the flow's entry params.
   const seen = new Set([PARAMS_KEY]);
-  for (const { id } of flow.steps) {
+  for (const { id, tool, form } of flow.steps) {
     if (seen.has(id)) {
       const why = id === PARAMS_KEY ? "is reserved" : "is used more than once";
       throw new Error(`Flow "${flow.label}": step id "${id}" ${why}`);
     }
     seen.add(id);
+    // The runners execute the step's tool with the form's values, and ToolForm shows (and
+    // decides whether to confirm) by the form's tool: they must be the same tool, or a
+    // form for a read could submit a write without confirmation.
+    if (form && form.tool !== tool) {
+      throw new Error(
+        `Flow "${flow.label}": step "${id}" runs ${tool ?? "no tool"} but its form is for ${form.tool}; they must match`,
+      );
+    }
   }
   return {
     flow,
