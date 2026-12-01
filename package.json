@@ -1,7 +1,7 @@
 {
   "name": "@zawmoelwin/mcp-view",
   "version": "0.1.0",
-  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React adapter.",
+  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React and Vue adapters.",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -67,14 +67,17 @@
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^25.0.1",
     "react": "^19.0.0",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.15.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0",
     "vue": "^3.5.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "publishConfig": {
     "access": "public"

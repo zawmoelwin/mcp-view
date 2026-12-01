@@ -1,0 +1,312 @@
+/**
+ * Form support, framework-agnostic. The LLM builds the FormSpec (reading x-source,
+ * fetching options, choosing labels and value fields); this module only loads
+ * options for fields that declare a `source` — lists too long or too dependent on
+ * other fields for the LLM to inline.
+ */
+import { extractList, resolveRef } from "./display";
+import { getMcpToolByName, isReadOnlyTool, loadMcpTools } from "./config";
+import { executeTool } from "./executor";
+import { paramSource } from "./graph";
+import type { FieldComponentProps, FormFieldSpec, FormOption, FormSpec, McpToolMeta, OptionSource } from "./types";
+
+type ParamSchema = McpToolMeta["inputSchema"]["properties"][string];
+
+const enumOptions = (values: unknown[]): FormOption[] => values.map((value) => ({ value, label: String(value) }));
+
+/**
+ * One param of `owner`'s: a picker when something supplies it (x-source, or a list tool
+ * the dependency graph matches by name), enum → select, else by JSON type.
+ */
+function paramField(owner: string, name: string, prop: ParamSchema, required: boolean): FormFieldSpec {
+  const field: FormFieldSpec = { name, type: "text", required };
+  if (typeof prop.title === "string") field.label = prop.title;
+  if (prop.description) field.description = prop.description;
+  if (prop.default !== undefined) field.default = prop.default;
+  const isArray = prop.type === "array";
+  const choices = isArray ? prop.items?.enum : prop.enum;
+  const supplied = paramSource(owner, name, prop);
+  if (supplied) {
+    field.type = isArray ? "multiselect" : "select";
+    // Without the LLM to pick fields, assume rows carry `id`; set `label` in x-source
+    // (a field or "{a} · {b}" template) to show something readable.
+    field.source = supplied.source;
+  } else if (Array.isArray(choices) && choices.length > 0) {
+    field.type = isArray ? "multiselect" : "select";
+    field.options = enumOptions(choices);
+  } else if (prop.type === "integer" || prop.type === "number" || prop.type === "boolean") {
+    field.type = prop.type;
+  } else if (prop.format === "date" || prop.format === "date-time") {
+    field.type = prop.format === "date" ? "date" : "datetime";
+  } else if (prop.type === "object" || isArray) {
+    field.type = "json";
+  }
+  return field;
+}
+
+/**
+ * Build a form for a tool straight from its inputSchema, no LLM needed: a plain
+ * `{ tool_name }` call gets real fields, with lookups wherever a param has `x-source`.
+ */
+export function schemaToFormSpec(tool: McpToolMeta): FormSpec {
+  const properties = tool.inputSchema?.properties ?? {};
+  const required = new Set(tool.inputSchema?.required ?? []);
+  return {
+    tool: tool.name,
+    fields: sortByDependency(
+      Object.entries(properties).map(([name, prop]) => paramField(tool.name, name, prop, required.has(name))),
+    ),
+  };
+}
+
+/**
+ * The filters a picker offers for `source`, read from the source tool's own inputSchema:
+ * an enum becomes a select, `format: "date"` a date input, an x-source param a picker,
+ * so a lookup into orders can be narrowed by status or date without anyone listing them.
+ * `source.filters` picks params by name, or `false` turns filters off.
+ */
+export function sourceFilters(source: OptionSource): FormFieldSpec[] {
+  const tool = getMcpToolByName(source.tool);
+  if (!tool || source.filters === false) return [];
+  const explicit = source.filters;
+  // Already driven by the picker or wired to another field.
+  const paging = source.paging || undefined;
+  const taken = new Set([source.search, paging?.param, paging?.sizeParam, ...Object.keys(source.params ?? {})]);
+  const required = new Set(tool.inputSchema?.required ?? []);
+  return Object.entries(tool.inputSchema?.properties ?? {})
+    .filter(([name]) => (explicit ? explicit.includes(name) : !taken.has(name)))
+    .map(([name, prop]) => paramField(source.tool, name, prop, required.has(name)))
+    // A JSON box is no way to narrow a list; name such a param in `filters` to show it anyway.
+    .filter((field) => explicit || field.required || field.type !== "json")
+    // Required ones (an unwired business_id…) first: the list waits for them.
+    .sort((a, b) => Number(!!b.required) - Number(!!a.required));
+}
+
+// Common names for a list tool's search and paging params (snake, camel, kebab alike).
+const SEARCH = /^(q|query|search|keywords?|term|search_?term|searchterm)$/i;
+const PAGE = /^(page|page_?no|page_?number|pagenumber)$/i;
+const OFFSET = /^(offset|skip|start)$/i;
+const SIZE = /^(limit|size|per_?page|perpage|page_?size|pagesize|take|count|max_?results)$/i;
+const ID_LIKE = /(_id|Id|ID)$/;
+
+/**
+ * Fill in what `source` leaves out, from its tool's inputSchema:
+ *  - `search`: a string param named q/query/search/keyword/term;
+ *  - `paging`: page (or offset/skip) plus limit/per_page/page_size, at its default size or 50;
+ *  - `params`: the tool's required or `*_id` params that `scope` (the form's fields and
+ *    prefilled values) already holds, so customers listed in a business form are that
+ *    business's customers. Required params left unwired become required filters.
+ * `search: false` / `paging: false` turn detection off; explicit values always win.
+ */
+export function resolveSource(source: OptionSource, scope: string[] = [], self?: string): OptionSource {
+  const props = getMcpToolByName(source.tool)?.inputSchema?.properties;
+  if (!props) return source;
+  const names = Object.keys(props);
+  const find = (re: RegExp, ok: (p: ParamSchema) => boolean) => names.find((n) => re.test(n) && ok(props[n]));
+  const isString = (p: ParamSchema) => !p.type || p.type === "string";
+  const isNumber = (p: ParamSchema) => !p.type || p.type === "integer" || p.type === "number";
+  const out: OptionSource = { ...source };
+
+  if (out.search === undefined) out.search = find(SEARCH, isString);
+  if (out.paging === undefined) {
+    const sizeParam = find(SIZE, isNumber);
+    const sizeProp = sizeParam ? props[sizeParam] : undefined;
+    const max = typeof sizeProp?.maximum === "number" ? sizeProp.maximum : Infinity;
+    const size = sizeParam ? Math.min(typeof sizeProp?.default === "number" ? sizeProp.default : 50, max) : undefined;
+    const page = find(PAGE, isNumber);
+    const offset = find(OFFSET, isNumber);
+    if (page) out.paging = { param: page, ...(sizeParam ? { sizeParam, size } : {}) };
+    // Offset paging can't step without a size.
+    else if (offset && sizeParam) out.paging = { param: offset, style: "offset", sizeParam, size };
+  }
+
+  const required = new Set(getMcpToolByName(source.tool)?.inputSchema?.required ?? []);
+  const taken = new Set([out.search, out.paging && out.paging.param, out.paging && out.paging.sizeParam]);
+  for (const name of names) {
+    if (name === self || taken.has(name) || out.params?.[name] !== undefined) continue;
+    if ((required.has(name) || ID_LIKE.test(name)) && scope.includes(name)) {
+      out.params = { ...out.params, [name]: `$.${name}` };
+    }
+  }
+  return out;
+}
+
+/**
+ * `spec` arranged by the dependency graph; adapters call this. A picker whose tool
+ * requires a param the form doesn't hold gets that param as a field of its own, placed
+ * above it, and so on up the chain: a refund's order picker over `list_orders(customer_id)`
+ * over `list_customers(business_id)` asks business, then customer, then order. Each
+ * source is then resolved against the form (see resolveSource).
+ */
+export function resolveSpec(spec: FormSpec, initial: Record<string, unknown> = {}): FormSpec {
+  if (!spec.fields.some((field) => field.source)) return spec;
+  const all = [...spec.fields];
+  const held = (name: string) => all.some((field) => field.name === name) || Object.hasOwn(initial, name);
+  // `all` grows while walked, so ancestors' own requirements are added too; `held` stops cycles.
+  for (let i = 0; i < all.length; i++) {
+    const { source, name: self, label } = all[i];
+    const tool = source && getMcpToolByName(source.tool);
+    if (!source || !tool) continue;
+    const own = resolveSource(source, [], self); // search/paging params are the picker's own
+    const taken = new Set([own.search, own.paging && own.paging.param, own.paging && own.paging.sizeParam]);
+    for (const name of tool.inputSchema?.required ?? []) {
+      const prop = tool.inputSchema.properties?.[name];
+      if (!prop || name === self || taken.has(name) || source.params?.[name] !== undefined || held(name)) continue;
+      all.push({ ...paramField(source.tool, name, prop, true), description: `Needed to list ${label ?? self}` });
+    }
+  }
+  const scope = [...all.map((field) => field.name), ...Object.keys(initial)];
+  const fields = all.map((field) =>
+    field.source ? { ...field, source: resolveSource(field.source, scope, field.name) } : field,
+  );
+  return { ...spec, fields: sortByDependency(fields) };
+}
+
+/** True when `source`'s tool requires its search param: nothing lists until the user types. */
+export function searchRequired(source: OptionSource): boolean {
+  return !!source.search && !!getMcpToolByName(source.tool)?.inputSchema?.required?.includes(source.search);
+}
+
+/** Required filters still blank: the picker asks for these before listing anything. */
+export function missingFilters(filters: FormFieldSpec[], filterValues: Record<string, unknown>): FormFieldSpec[] {
+  return filters.filter((filter) => filter.required && isBlank(filterValues[filter.name]));
+}
+
+/**
+ * Put each field after the fields its source reads ("$.order_id"), so the user picks
+ * an order before its lines. Otherwise keeps the given order; a cycle stays as given.
+ */
+export function sortByDependency(fields: FormFieldSpec[]): FormFieldSpec[] {
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  const sorted: FormFieldSpec[] = [];
+  const seen = new Set<string>();
+  const visit = (field: FormFieldSpec) => {
+    if (seen.has(field.name)) return;
+    seen.add(field.name);
+    for (const name of dependsOn(field)) {
+      const parent = byName.get(name);
+      if (parent) visit(parent);
+    }
+    sorted.push(field);
+  };
+  fields.forEach(visit);
+  return sorted;
+}
+
+/** Fields a source's `params` reference ("$.order_id" → "order_id"). */
+export function dependsOn(field: FormFieldSpec): string[] {
+  return Object.values(field.source?.params ?? {})
+    .filter((v): v is string => typeof v === "string" && v.startsWith("$."))
+    .map((v) => v.slice(2).split(".")[0]);
+}
+
+/** Fields this field still waits on; empty means its options can be loaded. */
+export function missingDeps(field: FormFieldSpec, values: Record<string, unknown>): string[] {
+  return dependsOn(field).filter((d) => values[d] == null || values[d] === "");
+}
+
+/** What a host field component gets for `field`; both adapters render custom fields with it. */
+export function fieldComponentProps(
+  field: FormFieldSpec,
+  values: Record<string, unknown>,
+  onChange: (value: unknown) => void,
+): FieldComponentProps {
+  const source = field.source;
+  return {
+    field,
+    value: values[field.name],
+    values,
+    onChange,
+    missing: missingDeps(field, values),
+    canSearch: source ? !!source.search : true,
+    canPage: !!source?.paging,
+    searchRequired: source ? searchRequired(source) : false,
+    filters: source ? sourceFilters(source) : [],
+    ...(source ? { load: (opts?: Parameters<typeof loadOptions>[2]) => loadOptions(source, values, opts) } : {}),
+  };
+}
+
+const isBlank = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
+
+/** A date/datetime field's value as the browser input shows it: datetimes in local time. */
+export function toDateInput(type: FormFieldSpec["type"], value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  if (type !== "datetime") return value.slice(0, 10);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** The browser input's value as the field's: a datetime becomes an ISO timestamp (UTC). */
+export function fromDateInput(type: FormFieldSpec["type"], raw: string): string | undefined {
+  if (!raw) return undefined;
+  return type === "datetime" ? new Date(raw).toISOString() : raw;
+}
+
+/** Read a dotted path ("customer.name") from a value; undefined if any step is missing. */
+function get(value: unknown, path: string): unknown {
+  return resolveRef(`$.${path}`, value as Record<string, unknown>);
+}
+
+// ponytail: guesses a row's label from common keys when the source names none; set `label` when it guesses wrong.
+const LABEL_KEYS = ["label", "name", "title", "display_name", "full_name", "email", "number", "code", "sku", "id"];
+function rowLabel(row: Record<string, unknown>): string {
+  const key = LABEL_KEYS.find((k) => row[k] != null && row[k] !== "");
+  return key ? String(row[key]) : JSON.stringify(row);
+}
+
+/** "name" → row.name; "{sku} · {customer.name}" → filled template. */
+function formatLabel(label: string, row: Record<string, unknown>): string {
+  if (!label.includes("{")) return String(get(row, label) ?? "");
+  return label.replace(/\{([^}]+)\}/g, (_, k: string) => String(get(row, k) ?? ""));
+}
+
+/**
+ * Load one page of a source's options. `page` is 1-based. `hasMore` is true while
+ * pages come back full (or non-empty, when no page size is set).
+ */
+export async function loadOptions(
+  source: OptionSource,
+  values: Record<string, unknown>,
+  {
+    search = "",
+    page = 1,
+    filters = {},
+    signal,
+  }: { search?: string; page?: number; filters?: Record<string, unknown>; signal?: AbortSignal } = {},
+): Promise<{ options: FormOption[]; hasMore: boolean }> {
+  // Options load as soon as a form renders, with no click. The FormSpec comes from the
+  // LLM, so a prompt-injected spec must not be able to trigger a write this way.
+  const tool = (await loadMcpTools()).find((t) => t.name === source.tool);
+  if (tool && !isReadOnlyTool(tool)) {
+    throw new Error(`${source.tool} is not read-only; option sources must be GET or readOnlyHint tools`);
+  }
+
+  const input: Record<string, unknown> = {};
+  // Empty filters are left out, so clearing one widens the list again.
+  for (const [k, v] of Object.entries(filters)) if (!isBlank(v)) input[k] = v;
+  for (const [k, v] of Object.entries(source.params ?? {})) input[k] = resolveRef(v, values);
+  if (source.search && search) input[source.search] = search;
+
+  const paging = source.paging || undefined;
+  if (paging) {
+    const size = paging.size;
+    if (paging.style === "offset" && !size) throw new Error(`${source.tool}: offset paging needs a size`);
+    if (paging.sizeParam && size) input[paging.sizeParam] = size;
+    // ponytail: page/offset only; add a cursor style if a source tool needs one.
+    input[paging.param] = paging.style === "offset" ? (page - 1) * (size ?? 0) : page;
+  }
+
+  const result = await executeTool(source.tool, input, { signal });
+  const found = source.list ? get(result, source.list) : extractList(result);
+  // An explicit path that misses is a spec/backend mismatch; say so instead of showing nothing.
+  if (source.list && !Array.isArray(found)) throw new Error(`${source.tool}: no list at "${source.list}"`);
+  const list = (found as unknown[] | null) ?? [];
+  const options = list.map((item) => {
+    if (item == null || typeof item !== "object") return { value: item, label: String(item) };
+    const row = item as Record<string, unknown>;
+    return { value: get(row, source.value), label: (source.label && formatLabel(source.label, row)) || rowLabel(row) };
+  });
+  const hasMore = !!paging && (paging.size ? list.length >= paging.size : list.length > 0);
+  return { options, hasMore };
+}

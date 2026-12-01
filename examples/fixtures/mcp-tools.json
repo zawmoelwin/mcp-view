@@ -1,0 +1,317 @@
+{
+  "schema_version": "1.0",
+  "tools": [
+    {
+      "name": "get_order",
+      "description": "GET /api/v1/orders/{order_id} — Get Order",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "_in": "path"
+          }
+        },
+        "required": [
+          "order_id"
+        ]
+      },
+      "_meta": {
+        "method": "GET",
+        "path": "/api/v1/orders/{order_id}"
+      }
+    },
+    {
+      "name": "search_orders",
+      "description": "GET /api/v1/orders — Search orders by customer name or SKU",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "_in": "query",
+            "description": "Customer name or SKU"
+          },
+          "customer_id": {
+            "type": "integer",
+            "_in": "query"
+          },
+          "status": {
+            "type": "string",
+            "_in": "query",
+            "enum": [
+              "open",
+              "shipped",
+              "refunded"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "_in": "query"
+          },
+          "per_page": {
+            "type": "integer",
+            "_in": "query",
+            "default": 2
+          }
+        },
+        "required": []
+      },
+      "_meta": {
+        "method": "GET",
+        "path": "/api/v1/orders"
+      }
+    },
+    {
+      "name": "list_refund_reasons",
+      "description": "GET /api/v1/refund-reasons — List Refund Reasons",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "_meta": {
+        "method": "GET",
+        "path": "/api/v1/refund-reasons"
+      }
+    },
+    {
+      "name": "create_order_refund",
+      "description": "POST /api/v1/orders/{order_id}/refund — Create Order Refund",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "_in": "path",
+            "title": "Order number"
+          },
+          "reason": {
+            "type": "string",
+            "_in": "body",
+            "title": "Refund reason",
+            "x-source": {
+              "tool": "list_refund_reasons",
+              "value": "code",
+              "label": "label",
+              "search": "q"
+            }
+          },
+          "amount": {
+            "type": "number",
+            "_in": "body",
+            "title": "Amount"
+          },
+          "notify_customer": {
+            "type": "boolean",
+            "_in": "body",
+            "default": true
+          }
+        },
+        "required": [
+          "order_id",
+          "reason",
+          "amount"
+        ]
+      },
+      "_meta": {
+        "method": "POST",
+        "path": "/api/v1/orders/{order_id}/refund"
+      }
+    },
+    {
+      "name": "create_orders_rate-quote",
+      "description": "POST /api/v1/orders/rate-quote — Quote carriers (read-only calculation)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "integer",
+            "_in": "body"
+          },
+          "ship_to": {
+            "type": "string",
+            "_in": "body"
+          },
+          "lines": {
+            "type": "array",
+            "_in": "body"
+          }
+        },
+        "required": [
+          "warehouse_id",
+          "ship_to",
+          "lines"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "_meta": {
+        "method": "POST",
+        "path": "/api/v1/orders/rate-quote"
+      }
+    },
+    {
+      "name": "update_orders_carrier",
+      "description": "POST /api/v1/orders/{order_id}/carrier — Update Order Carrier",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "_in": "path"
+          },
+          "carrier": {
+            "type": "string",
+            "_in": "body"
+          }
+        },
+        "required": [
+          "order_id",
+          "carrier"
+        ]
+      },
+      "_meta": {
+        "method": "POST",
+        "path": "/api/v1/orders/{order_id}/carrier"
+      }
+    },
+    {
+      "name": "list_businesses",
+      "description": "GET /api/v1/businesses — List businesses",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "_in": "query"
+          },
+          "page": {
+            "type": "integer",
+            "_in": "query"
+          },
+          "per_page": {
+            "type": "integer",
+            "_in": "query",
+            "default": 5
+          }
+        }
+      },
+      "_meta": {
+        "method": "GET",
+        "path": "/api/v1/businesses"
+      }
+    },
+    {
+      "name": "list_customers",
+      "description": "GET /api/v1/customers — List a business's customers",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "integer",
+            "_in": "query",
+            "title": "Business",
+            "x-source": {
+              "tool": "list_businesses",
+              "label": "name"
+            }
+          },
+          "q": {
+            "type": "string",
+            "_in": "query"
+          },
+          "page": {
+            "type": "integer",
+            "_in": "query"
+          },
+          "per_page": {
+            "type": "integer",
+            "_in": "query",
+            "default": 5
+          },
+          "status": {
+            "type": "string",
+            "_in": "query",
+            "enum": [
+              "active",
+              "paused"
+            ]
+          },
+          "joined_after": {
+            "type": "string",
+            "format": "date",
+            "_in": "query",
+            "title": "Joined after"
+          }
+        },
+        "required": [
+          "business_id"
+        ]
+      },
+      "_meta": {
+        "method": "GET",
+        "path": "/api/v1/customers"
+      }
+    },
+    {
+      "name": "send_customer_notice",
+      "description": "POST /api/v1/customers/{customer_id}/notices — Send a customer a notice about some of their orders",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "_in": "path",
+            "title": "Customer",
+            "x-source": {
+              "tool": "list_customers",
+              "label": "{name} · {email}"
+            }
+          },
+          "order_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "_in": "body",
+            "title": "Orders",
+            "x-source": {
+              "tool": "search_orders",
+              "label": "#{id} · {status} · {total} {currency}"
+            }
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "email",
+              "sms"
+            ],
+            "_in": "body",
+            "title": "Channel"
+          },
+          "send_at": {
+            "type": "string",
+            "format": "date-time",
+            "_in": "body",
+            "title": "Send at"
+          },
+          "message": {
+            "type": "string",
+            "_in": "body",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "customer_id",
+          "channel",
+          "message"
+        ]
+      },
+      "_meta": {
+        "method": "POST",
+        "path": "/api/v1/customers/{customer_id}/notices"
+      }
+    }
+  ]
+}

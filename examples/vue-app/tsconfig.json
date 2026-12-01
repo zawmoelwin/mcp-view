@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["vite/client"],
+    // The library is linked from `..`, whose own node_modules has another Vue; type it
+    // against this app's copy so components and plugins are the same Vue types.
+    "paths": { "vue": ["../node_modules/vue"] }
+  },
+  "include": ["src", "../shared"]
+}

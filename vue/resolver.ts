@@ -1,9 +1,9 @@
 /**
- * Vue view resolution: toolName --(core getViewKey)--> name --(registry)--> component.
+ * Vue view resolution: (toolName, result) --(core resolveView)--> name --(registry)--> component.
  * Falls back to a built-in raw-JSON renderer so a missing view never crashes.
  */
 import { defineComponent, h } from "vue";
-import { getViewKey, resolveView } from "../core";
+import { getViewKey, resolveView, safeStringify } from "../core";
 import { resolveComponent } from "./registry";
 import type { ViewComponent } from "./types";
 
@@ -17,12 +17,12 @@ const RawJsonView = defineComponent({
       h(
         "pre",
         { class: "text-xs overflow-auto whitespace-pre-wrap bg-muted rounded-md p-3 max-h-96" },
-        JSON.stringify(props.result, null, 2),
+        safeStringify(props.result),
       );
   },
 }) as ViewComponent;
 
-/** Resolve the Vue view component for a tool name. Never throws. */
+/** @deprecated Ignores `_default` and `rules`; use getToolDisplay(toolName, result). */
 export function getToolView(toolName: string): ViewComponent {
   return resolveComponent(getViewKey(toolName)) ?? RawJsonView;
 }

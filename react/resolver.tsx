@@ -1,20 +1,20 @@
 /**
- * React view resolution: toolName --(core getViewKey)--> name --(registry)--> component.
+ * React view resolution: (toolName, result) --(core resolveView)--> name --(registry)--> component.
  * Falls back to a built-in raw-JSON renderer so a missing view never crashes.
  */
-import { getViewKey, resolveView } from "../core";
+import { getViewKey, resolveView, safeStringify } from "../core";
 import { resolveComponent } from "./registry";
 import type { ViewComponent } from "./types";
 
 function RawJsonView({ result }: { result: unknown }) {
   return (
     <pre className="text-xs overflow-auto whitespace-pre-wrap bg-muted rounded-md p-3 max-h-96">
-      {JSON.stringify(result, null, 2)}
+      {safeStringify(result)}
     </pre>
   );
 }
 
-/** Resolve the React view component for a tool name. Never throws. */
+/** @deprecated Ignores `_default` and `rules`; use getToolDisplay(toolName, result). */
 export function getToolView(toolName: string): ViewComponent {
   return resolveComponent(getViewKey(toolName)) ?? (RawJsonView as ViewComponent);
 }
