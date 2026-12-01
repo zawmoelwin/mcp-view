@@ -432,7 +432,7 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
           "autoRun": true, "view": "RateQuoteView", "nextLabel": "Pick carrier" },
 
         { "id": "carrier", "kind": "select", "from": "$.quote.result.rates",
-          "selectMode": "single", "nextLabel": "Apply" },
+          "selectMode": "single", "label": "{carrier} · {price} EUR", "nextLabel": "Apply" },
 
         { "id": "apply", "kind": "tool", "tool": "update_orders_carrier",
           "inputs": { "order_id": "$.order.result.id", "carrier": "$.carrier.selection.carrier" },
@@ -448,7 +448,7 @@ tool**; when "called", the framework hijacks the UI and runs the wizard.
 | kind     | what it does                                        |
 |----------|-----------------------------------------------------|
 | `tool`   | runs an MCP tool, renders the result via `view`     |
-| `select` | user picks from a prior result array (`from`) → `selection` |
+| `select` | user picks from a prior result array (`from`) → `selection`; `label` says how a row reads (`"{carrier} · {price} EUR"`, or one field's path) |
 | `form`   | collects/edits inputs (schema-derived from the tool)|
 
 **Reads vs writes.** `currentStep()` sets `readOnly: false` on a step whose tool can change
@@ -1025,7 +1025,7 @@ import { WizardRunner } from "@zawmoelwin/mcp-view/react";
 |------|-------|
 | A read with every required input (a single tool, a procedure step, or a flow step with `autoRun`) | Runs at once; shows the result's view |
 | A write, a read missing input, or a `form` step | `ToolForm`: the step's own form, else one built by `schemaToFormSpec`. Writes ask for confirmation |
-| `select` | A picker over `selectFrom`; rows are labelled by their `label`, `name`, `title`, `sku` or `id` |
+| `select` | A picker over `selectFrom`; each row reads as the step's `label` template, else its `label`, `name`, `title`, …, `sku` or `id` (`step.selectLabels`) |
 
 Inputs wired from an earlier step (`"order_id": "$.order.result.id"`) are fixed: the form
 lists them read-only under "Also sent" instead of as editable fields. Values the model put in
@@ -1060,6 +1060,117 @@ In Vue, the same component takes the same props; `onDone` and `onSubmit` also wo
 <McpWizardRunner :key="block.id" :intent="{ tool_name: block.name, params: block.input }"
   @done="(state) => sendToolResult(block.id, resultForModel(state.context))" />
 ```
+
+### Customize the wizard
+
+What a wizard does comes from the JSON files; how it looks is yours, in four layers. All
+of them keep the wizard's safety rules: reads run once and never a write, writes run only
+on submit and after confirmation, Back never goes past a write or during a submit, a
+stale result never lands, `onDone` fires once.
+
+| You want to change | Use | Code you write |
+|---|---|---|
+| How a tool's **result** looks | A view in `mcp-views/`, chosen in `mcp-views.json` | One component per display |
+| How a form **field** looks (your design system's combobox, date picker…) | `fields: { multiselect: MyPicker }` | One component per field type |
+| A **piece of the wizard**: its frame, row picker, form, loading/error, Back | `wizard: { Frame: MyFrame }`, or the `components` prop | One component per piece |
+| **All of it**: a stepper, a modal, your own layout | `useWizard(intent, { onDone })` | The markup, none of the rules |
+
+**1. Results.** A step shows its tool's result with the view `mcp-views.json` picks:
+`"get_order": { "component": "OrderDetailToolView" }`, or `rules` by shape
+(`when: "empty"`, `"array"`). A flow step can name one directly (`"view": "card-grid"`).
+A view gets `{ toolName, input, result, config }`; see "Add a new view". One view can
+serve several tools if it checks the shape: `examples/*/src/mcp-views/OrderDetailToolView`
+renders an order, and a refund receipt (`{ refund_id, … }`) in its own branch.
+
+**2. Fields.** Register a component per field type (see "Your own field components") and
+every form uses it: `ToolForm`, each form step of a wizard, schema-built or model-built.
+For a paged list, keep every page request under one guard, the first page and each "Load
+more" alike, so a page answered after the search or a parent field changed can't land in
+the new list:
+
+```tsx
+const request = useRef({ id: 0, controller: null as AbortController | null });
+const fetchPage = async (page: number) => {
+  request.current.controller?.abort();
+  const controller = new AbortController();
+  const id = ++request.current.id;
+  request.current.controller = controller;
+  const result = await load!({ search, filters, page, signal: controller.signal });
+  if (id !== request.current.id) return;   // a newer page or query replaced this one
+  // page 1 replaces the rows, later pages append
+};
+// when the query changes (or on unmount): request.current.id++; request.current.controller?.abort();
+```
+
+`examples/react-app/src/fields/TagPicker.tsx` (and `TagPicker.vue`) is a complete
+multiselect: chips with remove buttons, search, filters, "Choose … first" while `missing`
+isn't empty, Load more, loading and error states.
+
+**3. Pieces of the wizard.** `WizardRunner` is built from five pieces. Replace any of
+them app-wide, or for one runner (the prop wins over the app-wide ones):
+
+```ts
+configureMcpReact({ viewModules, fields, wizard: { Frame: StepFrame, Back: MyBack } });
+// Vue: app.use(McpView, { viewModules, fields, wizard: { Frame: StepFrame } })
+<WizardRunner intent={intent} onDone={onDone} components={{ SelectStep: CarrierCards }} />
+```
+
+| Piece | Props | Default |
+|---|---|---|
+| `Frame` | `frozen`, `busy`, `wizard` (the whole controller, below), `children` | A borderless `fieldset`, `disabled` when frozen, with the "Closed" note |
+| `SelectStep` | `step`, `onPick(selection)`; `step.selectLabels` has each row as text, `step.previous` the earlier pick after Back | Radios (checkboxes for `selectMode: "multi"`) and the step's button |
+| `Form` | `step`, `spec`, `initial`, `submitLabel`, `onSubmit(values, { idempotencyKey })` | `ToolForm`, with your field components |
+| `Status` | `loading`, `error`, `onRetry()` | "Loading…", or the error and Retry |
+| `Back` | `onBack()` | A Back button, shown only when allowed |
+
+A replaced `Form` must keep its own submission guard (`createSubmission`, below) and pass
+one idempotency key per set of values, reused on retry. In Vue, the pieces get the same
+props (`onPick`, `onSubmit`, `onRetry`, `onBack` as function props) and `Frame` a default
+slot. `examples/*/src/wizard/StepFrame` replaces the frame with a "Update Order Carrier ·
+step 2 of 5" header and keeps everything inside.
+
+Rows of a `select` step read as its `label` template (`"{carrier} · {price} EUR"`, or one
+field's path); without one, the first of `label`, `name`, `title`, …, `sku`, `id`. Model
+procedures can set `label` on a step too.
+
+**4. Everything.** `useWizard` is `WizardRunner` without the markup: the same behaviour,
+rendered by you.
+
+```tsx
+import { useWizard } from "@zawmoelwin/mcp-view/react";   // Vue: the same, in setup()
+
+function Stepper({ intent, onDone }) {
+  const w = useWizard(intent, { onDone });
+  if (w.error) return <Alert>{w.error}</Alert>;              // e.g. a refused procedure
+  const { step } = w;
+  return (
+    <MyCard disabled={w.frozen} header={`Step ${w.state.stepIndex + 1} of ${w.state.flow.steps.length}`}>
+      {w.results.map(({ stepId, View, ...r }) => <View key={stepId} {...r} />)}
+      {step?.kind === "select" && <Cards rows={step.selectFrom} labels={step.selectLabels} onPick={w.pick} />}
+      {step?.form && <ToolForm key={step.stepId} spec={step.form}
+        initial={{ ...step.inputs, ...step.previous?.input }} submitLabel={step.action.label} onSubmit={w.submit} />}
+      {w.loading && <Spinner />}
+      {w.loadError && <Retry message={w.loadError} onClick={w.retry} />}
+      {w.canGoBack && <Button onClick={w.back}>Back</Button>}
+    </MyCard>
+  );
+}
+```
+
+| Field | |
+|---|---|
+| `error` | Why the intent can't run (a procedure that writes before its last step); nothing else is set |
+| `state`, `step` | The `WizardState`, and the `StepDescriptor` to show now (`null` once done) |
+| `results` | Every result so far: `{ stepId, toolName, input, result, View, config }`, `View` picked by `mcp-views.json` |
+| `loading`, `loadError`, `retry()` | An automatic read running, or failed |
+| `submit(values, { idempotencyKey })`, `submitting` | A form step: run its tool; pass the form's key |
+| `pick(selection)` | A select step: the row, or rows for `multi` |
+| `canGoBack`, `back()` | Back: false and refused past a write, during a submit, or frozen |
+| `frozen`, `done` | A newer wizard replaced this one (`pick`, `submit`, `back` do nothing); the last step completed |
+
+Mount one per tool call, keyed by it, like `WizardRunner`: a new intent needs a new
+component. In Vue, `useWizard` returns a reactive object; read its fields in the
+template or in `computed`.
 
 To drive the steps yourself, or in another framework, use the core directly:
 
@@ -1199,6 +1310,7 @@ new wizard state; prevent any further network calls once the current state is do
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
 - `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `itemLabel(row, template?)` — how a row reads in a list (select steps, pickers)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `goBack(state, stepId?)`, `previousPick(step)`, `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
@@ -1209,17 +1321,19 @@ Deprecated, kept for compatibility: `getViewKey(toolName)`, `isFlowIntent(name)`
 `groups` / `fallbackView` config options. Prefer `resolveView` / `getFlow`.
 
 **`react/`** (adapter)
-- `configureMcpReact(cfg)` — `cfg.fields` registers form field components by field type
+- `configureMcpReact(cfg)` — `cfg.fields` registers form field components by field type, `cfg.wizard` WizardRunner pieces app-wide
 - `getToolDisplay(toolName, result)` → `{ Component, config }` (shape-aware)
 - `<ToolForm spec initial? submitLabel? confirmWrites? allowResubmit? onSubmit />` — renders an LLM-built `FormSpec`
-- `<WizardRunner intent onDone? />` — runs a flow, procedure, form or single tool in place: forms where input is needed, views for results
+- `<WizardRunner intent onDone? components? />` — runs a flow, procedure, form or single tool in place: forms where input is needed, views for results; `components` replaces pieces (`Frame`, `SelectStep`, `Form`, `Status`, `Back`)
+- `useWizard(intent, { onDone? })` → `WizardController` — the same wizard without markup (see "Customize the wizard")
 - `getViewByName(name)` · `getToolView(toolName)` (deprecated — use `getToolDisplay`)
 - types: `ToolViewProps` (incl. `config?`), `ViewComponent`
 
 **`vue/`** (adapter)
 - `McpView` plugin — `app.use(McpView, cfg?)` registers `<McpToolForm>` / `<McpWizardRunner>` globally; `cfg` is passed to `configureMcpVue`
-- `configureMcpVue(cfg)` (`cfg.fields` as in React), `getToolDisplay(toolName, result)`, `getViewByName(name)`
-- `ToolForm`, `WizardRunner` — same props as React's; `onSubmit` / `onDone` can be bound as `@submit` / `@done`
+- `configureMcpVue(cfg)` (`cfg.fields` and `cfg.wizard` as in React), `getToolDisplay(toolName, result)`, `getViewByName(name)`
+- `ToolForm`, `WizardRunner` — same props as React's (`components` too); `onSubmit` / `onDone` can be bound as `@submit` / `@done`
+- `useWizard(intent, { onDone? })` → a reactive `WizardController`, for your own wizard markup
 - `useSubmission(action)` → `{ state, run }` — reactive pending/error state for host-owned forms
 
 ---

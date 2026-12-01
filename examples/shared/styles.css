@@ -295,3 +295,18 @@ pre.json {
   padding: 0;
   margin: 0.25rem 0;
 }
+
+/* StepFrame: the example's replacement for WizardRunner's frame. */
+fieldset.wizard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0;
+  min-width: 0;
+}
+
+fieldset.wizard > legend {
+  font-size: 12px;
+  color: var(--muted, #8b98a9);
+  padding: 0 6px;
+}

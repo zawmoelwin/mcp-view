@@ -8,6 +8,7 @@ export type { VueViewConfig, FieldComponent } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
 export { useSubmission } from "./submission";
 export { ToolForm } from "./form";
-export { WizardRunner } from "./wizard";
+export { WizardRunner, useWizard } from "./wizard";
+export type { WizardController, WizardComponents, WizardResult } from "./wizard";
 export { McpView } from "./plugin";
 export type { ToolViewProps, ViewComponent } from "./types";

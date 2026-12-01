@@ -8,6 +8,6 @@ export type { ReactViewConfig, FieldComponent } from "./registry";
 export { getToolView, getViewByName, getToolDisplay } from "./resolver";
 export { ToolForm } from "./form";
 export type { ToolFormProps } from "./form";
-export { WizardRunner } from "./wizard";
-export type { WizardRunnerProps } from "./wizard";
+export { WizardRunner, useWizard } from "./wizard";
+export type { WizardRunnerProps, WizardController, WizardComponents, WizardResult } from "./wizard";
 export type { ToolViewProps, ViewComponent } from "./types";
