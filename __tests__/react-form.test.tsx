@@ -404,6 +404,45 @@ describe("ToolForm", () => {
     expect(queries.at(-1)).toEqual({ status: "open", since: "2026-11-01" });
   });
 
+  it("clears an optional single select back to unset; a filter's Clear lists unfiltered again", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
+      name: "orders",
+      inputSchema: { type: "object", properties: { status: { type: "string", enum: ["open", "held"] } } },
+      _meta: { method: "GET", path: "/orders" },
+    }] })));
+    const queries: Record<string, unknown>[] = [];
+    await configureMcpCore({ transport: async (request) => (queries.push(request.query), [{ id: 1 }]) });
+    const onSubmit = vi.fn();
+    const spec: FormSpec = { tool: "save", fields: [
+      { name: "order", type: "select", source: { tool: "orders", value: "id", label: "id" } },
+      { name: "colour", type: "select", options: [{ value: "red", label: "Red" }] },
+      { name: "size", type: "select", required: true, options: [{ value: "s", label: "S" }] },
+    ] };
+    await act(async () => root.render(<ToolForm confirmWrites={false} spec={spec} onSubmit={onSubmit} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const clear = (label: string) => container.querySelector(`button[aria-label="Clear ${label}"]`);
+    expect(clear("status")).toBeNull(); // nothing chosen yet
+
+    // A filter: pick a status, then Clear lists the unfiltered orders again.
+    await click(container.querySelector('fieldset[aria-label="Filter order"] input[type="radio"]')!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(queries.at(-1)).toEqual({ status: "open" });
+    await click(clear("status")!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(queries.at(-1)).toEqual({});
+    expect(clear("status")).toBeNull();
+
+    // A field: optional colour can be cleared, required size has no Clear.
+    const radio = (name: string) => container.querySelector<HTMLInputElement>(`input[type="radio"][name="${name}"]`)!;
+    await click(radio("colour"));
+    await click(radio("size"));
+    expect(clear("size")).toBeNull();
+    await click(clear("colour")!);
+    expect(radio("colour").checked).toBe(false);
+    await submit();
+    expect(onSubmit.mock.calls[0][0]).toEqual({ size: "s" });
+  });
+
   it("waits for search text when the source tool requires it", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ views: {}, flows: {}, tools: [{
       name: "search_orders", _meta: { method: "GET", path: "/orders" },

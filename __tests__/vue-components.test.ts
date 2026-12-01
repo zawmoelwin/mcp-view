@@ -271,5 +271,29 @@ describe("Vue source filters", () => {
     await click(container.querySelectorAll('fieldset[aria-label="Filter order"] input[type="radio"]')[1]!); // held
     await vi.waitFor(() => expect(queries.at(-1)).toEqual({ status: "held" }), { timeout: 1000 });
   });
+
+  it("clears an optional single select back to unset; a filter's Clear lists unfiltered again", async () => {
+    const queries: Record<string, unknown>[] = [];
+    await configureMcpCore({
+      tools: [{ name: "orders", description: "", _meta: { method: "GET", path: "/orders" },
+        inputSchema: { type: "object", properties: { status: { type: "string", enum: ["open", "held"] } } } }],
+      views: {}, flows: {},
+      transport: async (req) => (queries.push(req.query), [{ id: 1 }]),
+    });
+    const spec: FormSpec = { tool: "orders", fields: [
+      { name: "order", type: "select", source: { tool: "orders", value: "id", label: "id" } },
+      { name: "size", type: "select", required: true, options: [{ value: "s", label: "S" }] },
+    ] };
+    mount(() => h(ToolForm, { spec, onSubmit: vi.fn() }));
+    await settle();
+    const clear = (label: string) => container.querySelector(`button[aria-label="Clear ${label}"]`);
+    await click(container.querySelectorAll('fieldset[aria-label="Filter order"] input[type="radio"]')[1]!); // held
+    await vi.waitFor(() => expect(queries.at(-1)).toEqual({ status: "held" }), { timeout: 1000 });
+    await click(clear("status")!);
+    await vi.waitFor(() => expect(queries.at(-1)).toEqual({}), { timeout: 1000 });
+    expect(clear("status")).toBeNull();
+    await click(container.querySelector('input[type="radio"][name="size"]')!);
+    expect(clear("size")).toBeNull(); // required: no way back to unset
+  });
 });
 

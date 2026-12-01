@@ -185,6 +185,10 @@ export const OptionPicker = defineComponent({
                 h("button", { type: "button", onClick: () => void fetchPage(loaded.value.length === 0 ? 1 : page.value + 1) }, "Retry"),
             ]),
         ]),
+        // A radio can only pick another option; an optional single select also needs a way
+        // back to unset, e.g. a status filter back to the unfiltered list.
+        !multiple.value && !field.required && chosen.length > 0 && missing.value.length === 0 &&
+          h("button", { type: "button", "aria-label": `Clear ${name}`, onClick: () => onChange(undefined) }, "Clear"),
         multiple.value && chosen.length > 0 &&
           h(
             "ul",
