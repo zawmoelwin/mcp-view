@@ -118,6 +118,21 @@ export function createChat() {
   const notes: Anthropic.Beta.BetaContentBlockParam[] = [];
   let busy = false;
 
+  // Text the user sent while a request was in flight: it waits for that reply, then goes
+  // out as one turn, so requests never overlap and each sees the reply before it.
+  const typedWhileBusy: string[] = [];
+
+  /** Send the user's text now: close calls they left open, then the text after any results and notes. */
+  function sendTyped(text: string) {
+    // Tool calls the user left unfinished still need their results before the next turn.
+    for (const id of openToolUses) {
+      results.push({ type: "tool_result", tool_use_id: id, content: "The user moved on without finishing this.", is_error: true });
+      abandoned.add(id);
+    }
+    openToolUses.clear();
+    void ask([...results.splice(0), ...notes.splice(0), { type: "text", text }], true);
+  }
+
   // Send what's waiting once no call is open and no request is in flight.
   function flush() {
     if (busy || openToolUses.size > 0 || results.length + notes.length === 0) return;
@@ -164,7 +179,9 @@ export function createChat() {
       add({ role: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       busy = false;
-      flush();
+      // Text typed meanwhile goes first (it carries any waiting results), else the results.
+      if (typedWhileBusy.length > 0) sendTyped(typedWhileBusy.splice(0).join("\n\n"));
+      else flush();
     }
   }
 
@@ -196,13 +213,8 @@ export function createChat() {
         if (turn.intent) add({ role: "wizard", intent: turn.intent });
         return;
       }
-      // Tool calls the user left unfinished still need their results before the next turn.
-      for (const id of openToolUses) {
-        results.push({ type: "tool_result", tool_use_id: id, content: "The user moved on without finishing this.", is_error: true });
-        abandoned.add(id);
-      }
-      openToolUses.clear();
-      void ask([...results.splice(0), ...notes.splice(0), { type: "text", text: trimmed }], true);
+      if (busy) typedWhileBusy.push(trimmed);
+      else sendTyped(trimmed);
     },
 
     /** <WizardRunner onDone>: hand the result to the model, which replies about it. */
