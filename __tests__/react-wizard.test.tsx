@@ -152,6 +152,27 @@ describe("WizardRunner", () => {
     expect(calls.at(-1)).toMatchObject({ tool: "update_carrier", input: { order_id: 8, carrier: "UPS" } });
   });
 
+  it("hides Back while a form's write is in flight, and offers it again once it fails", async () => {
+    let fail!: (error: Error) => void;
+    await setup((req) => (req.tool === "get_order" ? { id: 7 } : new Promise((_, reject) => (fail = reject))));
+    const intent = { procedure: [
+      { id: "order", tool: "get_order" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ] };
+    await act(async () => root.render(<WizardRunner intent={intent} />));
+    await type(container.querySelector("fieldset input")!, "7");
+    await click(button("Next"));
+    expect(button("Back")).toBeDefined();
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await click(button("Submit"));
+    await click(button("Confirm"));
+    expect(button("Back")).toBeUndefined(); // the write is running
+
+    await act(async () => fail(new Error("503")));
+    expect(text()).toContain("503");
+    expect(button("Back")).toBeDefined();
+  });
+
   it("freezes an unfinished runner when a newer one mounts", async () => {
     await setup(() => ({ id: 7 }));
     const first = <WizardRunner key="a" intent={{ tool_name: "get_order" }} />;

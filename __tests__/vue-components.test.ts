@@ -161,6 +161,29 @@ describe("Vue WizardRunner", () => {
     expect(button("Back")).toBeUndefined(); // only the auto-run read is behind it
   });
 
+  it("hides Back while a form's write is in flight, and offers it again once it fails", async () => {
+    let fail!: (error: Error) => void;
+    await setup((req) => (req.tool === "get_order" ? { id: 7 } : new Promise((_, reject) => (fail = reject))));
+    const intent = { procedure: [
+      { id: "order", tool: "get_order" },
+      { id: "apply", tool: "update_carrier", inputs: { order_id: "$.order.result.id" } },
+    ] };
+    mount(() => h(WizardRunner, { intent }));
+    await settle();
+    await type(container.querySelector("fieldset input")!, "7");
+    await click(button("Next"));
+    expect(button("Back")).toBeDefined();
+    await type(container.querySelector("fieldset input")!, "UPS");
+    await click(button("Submit"));
+    await click(button("Confirm"));
+    expect(button("Back")).toBeUndefined(); // the write is running
+
+    fail(new Error("503"));
+    await settle();
+    expect(text()).toContain("503");
+    expect(button("Back")).toBeDefined();
+  });
+
   it("refuses a procedure that writes before its last step", async () => {
     await setup(() => null);
     mount(() => h(WizardRunner, { intent: { procedure: [{ tool: "update_carrier" }, { tool: "get_order" }] } }));

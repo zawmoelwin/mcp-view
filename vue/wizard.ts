@@ -58,7 +58,14 @@ export const WizardRunner = defineComponent({
       if (isDone(next)) props.onDone?.(next);
     };
 
-    const back = (stepId: string) => (state.value = goBack(state.value!, stepId));
+    // Form submits in flight. Back waits for them: leaving the step would unmount the
+    // form's submission guard while its write runs, and coming back would allow a second
+    // write (new idempotency key) and still accept the first one's late completion.
+    const manual = ref(0);
+    const back = (stepId: string) => {
+      if (manual.value > 0) return;
+      state.value = goBack(state.value!, stepId);
+    };
 
     const run = async (
       current: StepDescriptor,
@@ -114,11 +121,17 @@ export const WizardRunner = defineComponent({
           spec: current.form,
           initial: { ...current.inputs, ...current.previous?.input },
           submitLabel: current.action.label,
-          onSubmit: (values: Record<string, unknown>, { idempotencyKey }: { idempotencyKey: string }) =>
-            run(current, values, { idempotencyKey }),
+          onSubmit: async (values: Record<string, unknown>, { idempotencyKey }: { idempotencyKey: string }) => {
+            manual.value++;
+            try {
+              await run(current, values, { idempotencyKey });
+            } finally {
+              manual.value--;
+            }
+          },
         });
       }
-      const backButton = current?.canGoBack && !auto.value.pending &&
+      const backButton = current?.canGoBack && !auto.value.pending && manual.value === 0 &&
         h("button", { type: "button", onClick: () => back(current.stepId) }, "Back");
       // Frozen, not removed: what the user saw stays on screen. A request already in flight
       // still lands (aborting a write midway would leave its outcome unknown).

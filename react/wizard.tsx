@@ -69,7 +69,14 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
     if (isDone(next)) done.current?.(next);
   };
 
+  // Form submits in flight. Back waits for them: leaving the step would unmount the
+  // form's submission guard while its write runs, and coming back would allow a second
+  // write (new idempotency key) and still accept the first one's late completion.
+  const [manual, setManual] = useState(0);
+  const manualRef = useRef(0);
+
   const back = (stepId: string) => {
+    if (manualRef.current > 0) return;
     const next = goBack(latest.current, stepId);
     latest.current = next;
     setState(next);
@@ -137,10 +144,19 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
           spec={step.form}
           initial={{ ...step.inputs, ...step.previous?.input }}
           submitLabel={step.action.label}
-          onSubmit={(values, { idempotencyKey }) => run(step, values, { idempotencyKey })}
+          onSubmit={async (values, { idempotencyKey }) => {
+            manualRef.current++;
+            setManual((count) => count + 1);
+            try {
+              await run(step, values, { idempotencyKey });
+            } finally {
+              manualRef.current--;
+              setManual((count) => count - 1);
+            }
+          }}
         />
       ) : null}
-      {step?.canGoBack && !auto.pending && (
+      {step?.canGoBack && !auto.pending && manual === 0 && (
         <button type="button" onClick={() => back(step.stepId)}>
           Back
         </button>
