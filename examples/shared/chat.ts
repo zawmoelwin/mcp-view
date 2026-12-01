@@ -124,9 +124,19 @@ export function createChat() {
     void ask([...results.splice(0), ...notes.splice(0)]);
   }
 
-  async function ask(content: Anthropic.Beta.BetaContentBlockParam[]) {
+  /** `typed`: the last block is the user's own text, the only part a failed request may drop. */
+  async function ask(content: Anthropic.Beta.BetaContentBlockParam[], typed = false) {
     history.push({ role: "user", content });
     busy = true;
+    // A refused or failed request drops only what the user typed. Tool results answer
+    // earlier tool_use blocks and their tracking is already cleared, so dropping them would
+    // leave those calls unanswered for good; they stay, with any notes sent alongside.
+    // The API combines consecutive user turns, so the next message joins them.
+    const unsend = () => {
+      const kept = typed ? content.slice(0, -1) : content;
+      if (kept.length > 0) history[history.length - 1] = { role: "user", content: kept };
+      else history.pop();
+    };
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -136,7 +146,7 @@ export function createChat() {
       const response = await res.json();
       if (!res.ok) throw new Error(response.error ?? res.statusText);
       if (response.stop_reason === "refusal") {
-        history.pop(); // the conversation continues as if this turn hadn't been sent
+        unsend();
         add({ role: "error", text: "The model declined that request." });
         return;
       }
@@ -150,7 +160,7 @@ export function createChat() {
         }
       }
     } catch (error) {
-      history.pop();
+      unsend();
       add({ role: "error", text: error instanceof Error ? error.message : String(error) });
     } finally {
       busy = false;
@@ -192,7 +202,7 @@ export function createChat() {
         abandoned.add(id);
       }
       openToolUses.clear();
-      void ask([...results.splice(0), ...notes.splice(0), { type: "text", text: trimmed }]);
+      void ask([...results.splice(0), ...notes.splice(0), { type: "text", text: trimmed }], true);
     },
 
     /** <WizardRunner onDone>: hand the result to the model, which replies about it. */
