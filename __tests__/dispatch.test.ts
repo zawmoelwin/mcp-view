@@ -95,6 +95,18 @@ describe("pseudo-MCP dispatch", () => {
     });
   });
 
+  it("runs a standalone tool named params under a non-reserved step id", () => {
+    const state = buildWizard({ tool_name: "params", params: { customer_id: 3 } });
+    expect(state.flow.steps.map((step) => step.id)).toEqual(["tool"]);
+    expect(currentStep(state)).toMatchObject({ toolName: "params", inputs: { customer_id: 3 } });
+  });
+
+  it("runs a model-built form for a tool named params under a non-reserved step id", () => {
+    const state = buildWizard({ form: { tool: "params", fields: [{ name: "customer_id", type: "integer" }] } });
+    expect(state.flow.steps.map((step) => step.id)).toEqual(["form"]);
+    expect(currentStep(state).toolName).toBe("params");
+  });
+
   it("still rejects duplicate explicit step ids", () => {
     expect(() => buildWizard({ procedure: [
       { tool: "foo", id: "same" },
