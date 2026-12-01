@@ -24,19 +24,29 @@ const waiting = computed(() =>
 const shown = computed(() =>
   props.load ? rows.value : (props.field.options ?? []).filter((o) => o.label.toLowerCase().includes(search.value.toLowerCase())));
 
-async function fetchPage(next: number, signal?: AbortSignal) {
+// Every page request, the first and each "Load more", goes through this guard: a newer
+// request aborts the one before, and a query change invalidates them all, so a late page
+// from an earlier customer or search can't land in the current list.
+const request: { id: number; controller: AbortController | null } = { id: 0, controller: null };
+
+async function fetchPage(next: number) {
+  request.controller?.abort();
+  const controller = new AbortController();
+  const id = ++request.id;
+  request.controller = controller;
   loading.value = true;
   try {
-    const result = await props.load!({ search: search.value, filters: filterValues.value, page: next, signal });
+    const result = await props.load!({ search: search.value, filters: filterValues.value, page: next, signal: controller.signal });
+    if (id !== request.id) return; // a newer page or query replaced this one
     result.options.forEach((option) => labels.set(option.value, option.label));
     rows.value = next === 1 ? result.options : [...rows.value, ...result.options];
     hasMore.value = result.hasMore;
     page.value = next;
     error.value = null;
   } catch (caught) {
-    if (!signal?.aborted) error.value = String(caught);
+    if (id === request.id) error.value = String(caught);
   } finally {
-    if (!signal?.aborted) loading.value = false;
+    if (id === request.id) loading.value = false;
   }
 }
 
@@ -48,11 +58,12 @@ watch(
     hasMore.value = false;
     if (!props.load || waiting.value) return;
     loading.value = true;
-    const controller = new AbortController();
-    const timer = setTimeout(() => void fetchPage(1, controller.signal), 250);
+    const timer = setTimeout(() => void fetchPage(1), 250);
     onCleanup(() => {
       clearTimeout(timer);
-      controller.abort();
+      // The query changed (or the picker unmounted): no page asked for before counts.
+      request.id++;
+      request.controller?.abort();
       loading.value = false;
     });
   },
