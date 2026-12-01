@@ -23,6 +23,7 @@ function paramField(owner: string, name: string, prop: ParamSchema, required: bo
   if (typeof prop.title === "string") field.label = prop.title;
   if (prop.description) field.description = prop.description;
   if (prop.default !== undefined) field.default = prop.default;
+  Object.assign(field, limits(prop));
   const isArray = prop.type === "array";
   const choices = isArray ? prop.items?.enum : prop.enum;
   const supplied = paramSource(owner, name, prop);
@@ -42,6 +43,70 @@ function paramField(owner: string, name: string, prop: ParamSchema, required: bo
     field.type = "json";
   }
   return field;
+}
+
+/** The validation limits a param's schema sets. */
+function limits(prop: ParamSchema): Pick<FormFieldSpec, "minimum" | "maximum" | "minLength" | "maxLength" | "pattern"> {
+  const found: Record<string, unknown> = {};
+  for (const key of ["minimum", "maximum", "minLength", "maxLength"]) if (typeof prop[key] === "number") found[key] = prop[key];
+  if (typeof prop.pattern === "string") found.pattern = prop.pattern;
+  return found;
+}
+
+const isEmpty = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
+
+/**
+ * A form's starting values: field defaults, then `initial`. A required checkbox starts
+ * false, so leaving it unticked submits false instead of reporting it missing.
+ */
+export function initialValues(spec: FormSpec, initial: Record<string, unknown> = {}): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const field of spec.fields) {
+    if (field.default !== undefined) values[field.name] = field.default;
+    else if (field.type === "boolean" && field.required) values[field.name] = false;
+  }
+  return { ...values, ...initial };
+}
+
+/**
+ * Why these values can't be submitted, or null: required fields, then the schema limits
+ * (minimum, maximum, minLength, maxLength, pattern) on the fields that have a value.
+ * Run before confirming, so a bad value never reaches the backend; custom field
+ * components get no native validation, so this is what covers them.
+ */
+export function validateValues(spec: FormSpec, values: Record<string, unknown>): string | null {
+  const name = (field: FormFieldSpec) => field.label ?? field.name;
+  const missing = spec.fields.filter((field) => field.required && isEmpty(values[field.name]));
+  if (missing.length > 0) return `Required: ${missing.map(name).join(", ")}`;
+  // The tool's own schema wins: a model-built spec can't loosen or drop its limits.
+  const props = getMcpToolByName(spec.tool)?.inputSchema?.properties ?? {};
+  for (const specField of spec.fields) {
+    const prop = props[specField.name];
+    const field = prop ? { ...specField, ...limits(prop) } : specField;
+    const value = values[field.name];
+    if (isEmpty(value)) continue;
+    if (typeof value === "number") {
+      if (field.type === "integer" && !Number.isInteger(value)) return `${name(field)} must be a whole number`;
+      if (field.minimum !== undefined && value < field.minimum) return `${name(field)} must be at least ${field.minimum}`;
+      if (field.maximum !== undefined && value > field.maximum) return `${name(field)} must be at most ${field.maximum}`;
+    }
+    if (typeof value === "string") {
+      const length = [...value].length;
+      if (field.minLength !== undefined && length < field.minLength) return `${name(field)} must be at least ${field.minLength} characters`;
+      if (field.maxLength !== undefined && length > field.maxLength) return `${name(field)} must be at most ${field.maxLength} characters`;
+      if (field.pattern !== undefined && !matches(field.pattern, value)) return `${name(field)} is not in the expected format`;
+    }
+  }
+  return null;
+}
+
+// A pattern JavaScript can't compile is left to the backend, not a form that never submits.
+function matches(pattern: string, value: string): boolean {
+  try {
+    return new RegExp(pattern, "u").test(value);
+  } catch {
+    return true;
+  }
 }
 
 /**

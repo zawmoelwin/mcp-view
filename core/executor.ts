@@ -138,3 +138,32 @@ export async function executeTool(
   checkAborted(signal);
   return result;
 }
+
+/**
+ * A standard MCP CallToolResult ({ content, structuredContent?, isError? }) as the data
+ * views and pickers read. Use it in a transport that calls an MCP server:
+ * `mcpClient.callTool(...).then(fromMcpResult)`.
+ *  - `isError: true` throws, with the result's text as the message, so the step fails
+ *    instead of advancing;
+ *  - otherwise `structuredContent`, else the text content parsed as JSON, else the text,
+ *    else `content` itself.
+ * Not applied automatically: a REST response can have a `content` array of its own.
+ */
+export function fromMcpResult(result: unknown): unknown {
+  const { content, structuredContent, isError } = (result ?? {}) as {
+    content?: { type: string; text?: string }[];
+    structuredContent?: unknown;
+    isError?: boolean;
+  };
+  const text = Array.isArray(content)
+    ? content.filter((block) => block.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n")
+    : "";
+  if (isError) throw new Error(text || "The tool reported an error");
+  if (structuredContent !== undefined) return structuredContent;
+  if (!text) return content;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}

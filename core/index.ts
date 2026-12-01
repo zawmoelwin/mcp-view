@@ -19,10 +19,10 @@ export {
   __primeViewsForTest,
 } from "./config";
 export { resolveView, matchWhen, extractList, isEmptyResult, safeStringify } from "./display";
-export { executeTool } from "./executor";
+export { executeTool, fromMcpResult } from "./executor";
 export { createSubmission, newIdempotencyKey, SubmissionPendingError } from "./submission";
 export type { SubmissionState } from "./submission";
-export { itemLabel, dependsOn, missingDeps, loadOptions, schemaToFormSpec, sortByDependency, fieldComponentProps, sourceFilters, resolveSource, resolveSpec, missingFilters, searchRequired, toDateInput, fromDateInput } from "./form";
+export { itemLabel, initialValues, validateValues, dependsOn, missingDeps, loadOptions, schemaToFormSpec, sortByDependency, fieldComponentProps, sourceFilters, resolveSource, resolveSpec, missingFilters, searchRequired, toDateInput, fromDateInput } from "./form";
 export { createRegistry } from "./registry";
 export { dependencyGraph, paramSource } from "./graph";
 export type { ToolDependency } from "./graph";

@@ -65,6 +65,27 @@ async function setup(respond: (req: ToolRequest) => unknown) {
   return calls;
 }
 
+describe("Vue ToolForm validation", () => {
+  it("submits an untouched required checkbox as false, and blocks a value below the minimum", async () => {
+    await setup(() => null);
+    const onSubmit = vi.fn();
+    const spec: FormSpec = {
+      tool: "get_order",
+      fields: [
+        { name: "amount", type: "number", required: true, minimum: 1 },
+        { name: "notify", type: "boolean", required: true },
+      ],
+    };
+    mount(() => h(ToolForm, { spec, initial: { amount: -5 }, onSubmit }));
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(text()).toContain("amount must be at least 1");
+    await type(container.querySelector('input[type="number"]')!, "3");
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith({ amount: 3, notify: false }, { idempotencyKey: expect.any(String) });
+  });
+});
+
 describe("Vue ToolForm", () => {
   const spec: FormSpec = { tool: "update_carrier", fields: [{ name: "carrier", type: "text", required: true }] };
 

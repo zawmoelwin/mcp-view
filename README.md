@@ -382,11 +382,25 @@ does not split these params into query and body. The `method` and `path` values 
 Use these values to send the call to an MCP server:
 
 ```ts
+import { fromMcpResult } from "@zawmoelwin/mcp-view/core";
+
 transport: (req) =>
   req.path
     ? httpRequest(req)                                                  // OpenAPI-backed tool
-    : mcpClient.callTool({ name: req.tool, arguments: req.input }),    // plain MCP tool
+    : mcpClient.callTool({ name: req.tool, arguments: req.input })     // plain MCP tool
+        .then(fromMcpResult),
 ```
+
+Send the result of an MCP server through `fromMcpResult`:
+
+- If the result has `isError: true`, `fromMcpResult` throws. Thus, the step fails and does
+  not complete.
+- If not, it returns `structuredContent`. If there is no `structuredContent`, it returns
+  the text content, parsed as JSON. Thus, views and pickers get the data. Example: a
+  picker shows the rows in `structuredContent.items`.
+
+The package does not apply `fromMcpResult` automatically, because a REST response can
+have its own `content` field.
 
 A plain MCP tool can be a form option `source` only if it has the MCP annotation
 `readOnlyHint: true`. The reason is that a plain MCP tool has no HTTP method to show that
@@ -1057,7 +1071,8 @@ arrays) that loads its options from the source tool. `enum` (or `items.enum`) be
 inline options. `integer` / `number` / `boolean` becomes that type.
 `format: "date"` / `"date-time"` becomes `date` / `datetime`. `object` and other arrays
 become `json`. All other params become `text`. `schemaToFormSpec` copies `required`,
-`title` (label), `description` and `default` to the field. There is no LLM to select the
+`title` (label), `description` and `default` to the field. It also copies the limits
+`minimum`, `maximum`, `minLength`, `maxLength` and `pattern`. There is no LLM to select the
 row fields. Thus, `x-source.value` defaults to `"id"`, and `label` defaults to the value
 field. Set `label` (a field or a `"{code} · {name}"` template) to get readable options.
 `schemaToFormSpec` copies `x-source.search`, `paging` and `list` without changes. Fields
@@ -1065,6 +1080,13 @@ come in dependency order. Example: a field whose `x-source.params` reads `$.orde
 comes after `order_id`. Thus, the user selects the order before its lines.
 `sortByDependency(fields)` does this for any field list. To remove params that you do not
 want to show (for example, `cursor`, `limit`), filter `spec.fields`.
+
+**Validation.** Before the confirm step, both `ToolForm`s check the required fields and
+these limits (`validateValues(spec, values)`). The check always uses the limits of the
+tool's own schema. Thus, a model-built spec cannot remove a limit.
+
+A required checkbox starts as `false` (`initialValues(spec, initial)`). Thus, the user
+can submit it without a change.
 
 `currentStep()` already does this for wizard steps. Thus, it is rarely necessary to call
 `schemaToFormSpec` yourself.
@@ -1428,10 +1450,11 @@ wizard state. When the current state is done, prevent all other network calls.
 - `getMcpToolByName(name)`, `getViewEntry(name)`, `getFlow(name)`, `getFlows()`
 - `resolveView(toolName, result)` · `matchWhen(result, when)` · `extractList` · `isEmptyResult` · `safeStringify(value)`
 - `executeTool(toolName, input, { idempotencyKey?, signal? })` — the transport gets `(request, { signal, reauth })`
+- `fromMcpResult(result)` — an MCP `CallToolResult` as data; throws on `isError`
 - `createSubmission(action, onChange?)` → `{ state, run }` — shared per-form/workflow submission guard
 - `SubmissionPendingError` — rejected by `run()` while an earlier submission is pending
 - `newIdempotencyKey()` — key for one submission; pass to `executeTool(name, input, { idempotencyKey })`
-- `schemaToFormSpec(tool)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
+- `schemaToFormSpec(tool)`, `initialValues(spec, initial)`, `validateValues(spec, values)`, `fieldComponentProps(field, values, onChange)`, `sourceFilters(source)`, `resolveSource(source, scope)` / `resolveSpec(spec, initial)`, `missingFilters(filters, values)`, `searchRequired(source)`, `dependencyGraph()` / `paramSource(tool, param, prop)`, `toDateInput` / `fromDateInput`, `sortByDependency(fields)`, `loadOptions(source, values, { search, page })`, `dependsOn(field)`, `missingDeps(field, values)`, `isReadOnlyTool(tool)` (forms)
 - `itemLabel(row, template?)` — how a row reads in a list (select steps, pickers)
 - `createWizard(flow, params?)`, `currentStep(state)`, `advanceWith(state, contribution, stepId?)`,
   `goBack(state, stepId?)`, `previousPick(step)`, `resolveStepInputs(step, ctx)`, `isDone(state)`

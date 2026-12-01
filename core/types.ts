@@ -189,6 +189,13 @@ export type FormFieldSpec = {
   options?: FormOption[];
   /** select/multiselect: fetch choices instead (use for long or dependent lists) */
   source?: OptionSource;
+  /** Limits copied from the param's JSON Schema; checked before submit (validateValues). */
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  /** A JSON Schema regex: unanchored, like the schema's, so "^…$" if the whole value must match. */
+  pattern?: string;
 };
 
 /**
