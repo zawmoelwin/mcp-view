@@ -11,7 +11,7 @@
  */
 import { getMcpToolByName, isReadOnlyTool } from "./config";
 import { extractList, resolveRef, safeStringify } from "./display";
-import { schemaToFormSpec, sortByDependency } from "./form";
+import { itemLabel, schemaToFormSpec, sortByDependency } from "./form";
 import type {
   FlowDef,
   FlowStep,
@@ -147,15 +147,15 @@ export function currentStep(state: WizardState): StepDescriptor {
   const inputs = resolveStepInputs(step, state.context);
   const autoRun = runsItself(state, state.stepIndex);
   const answered = state.context[step.id];
+  const selectFrom =
+    step.kind === "select" && step.from ? (extractList(resolveRef(step.from, state.context)) ?? undefined) : undefined;
   return {
     stepId: step.id,
     kind: step.kind,
     toolName: step.tool,
     viewKey: step.view,
-    selectFrom:
-      step.kind === "select" && step.from
-        ? (extractList(resolveRef(step.from, state.context)) ?? undefined)
-        : undefined,
+    selectFrom,
+    ...(selectFrom ? { selectLabels: selectFrom.map((item) => itemLabel(item, step.label)) } : {}),
     selectMode: step.selectMode ?? "single",
     inputs,
     autoRun,

@@ -25,6 +25,8 @@ export type ProcedureStep = {
   inputs?: Record<string, unknown>;
   kind?: FlowStep["kind"];
   from?: string;
+  /** select steps: how each row reads, e.g. "{sku} × {qty}" */
+  label?: string;
   nextLabel?: string;
   submitLabel?: string;
   form?: FormSpec;
@@ -106,6 +108,7 @@ function procedureToFlow(steps: ProcedureStep[], label = "Procedure"): FlowDef {
         view: s.view,
         inputs: s.inputs,
         from: s.from,
+        label: s.label,
         nextLabel: s.nextLabel,
         submitLabel: s.submitLabel,
         form: s.form,

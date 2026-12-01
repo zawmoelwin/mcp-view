@@ -2,8 +2,11 @@
  * Runs an LLM intent in place: a flow, a procedure, an LLM-built form or a single tool.
  * Each step shows a form when it needs input, a picker for a select, and the result's
  * view once its tool has run. Mount one per tool call; a new intent needs a new key.
+ *
+ * useWizard() is the behaviour with no markup; WizardRunner is its default look, whose
+ * pieces (row picker, form, status, Back, frame) can be swapped per runner or app-wide.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   advanceWith,
   buildWizard,
@@ -13,25 +16,65 @@ import {
   goBack,
   isDone,
   previousPick,
-  safeStringify,
+  type FormSpec,
   type McpIntent,
   type StepContribution,
   type StepDescriptor,
   type WizardState,
 } from "../core";
 import { ToolForm } from "./form";
+import { resolveWizardComponents } from "./registry";
 import { getToolDisplay, getViewByName } from "./resolver";
+import type { ViewComponent } from "./types";
 
-export type WizardRunnerProps = {
-  intent: McpIntent;
-  /** Called once when the last step completes, with every step's input and result. */
-  onDone?: (state: WizardState) => void;
+type Values = Record<string, unknown>;
+type Submit = (values: Values, submit: { idempotencyKey: string }) => Promise<void>;
+
+/** A step's result, with the view mcp-views.json (or the step's `view`) picks for it. */
+export type WizardResult = {
+  stepId: string;
+  toolName: string;
+  input: Values;
+  result: unknown;
+  View: ViewComponent;
+  config?: Record<string, unknown>;
+};
+
+export type WizardController = {
+  /** Why the intent can't run (e.g. a procedure that writes before its last step); nothing else is set. */
+  error: string | null;
+  state: WizardState | null;
+  /** The step to show now; null once done. */
+  step: StepDescriptor | null;
+  /** Every result so far, in step order. */
+  results: WizardResult[];
+  /** An automatic read is running, or failed (`loadError`); `retry()` runs it again. */
+  loading: boolean;
+  loadError: string | null;
+  retry: () => void;
+  /** Form steps: run the step's tool with these values. Pass ToolForm's idempotency key. */
+  submit: Submit;
+  /** A form submit is running (Back waits for it). */
+  submitting: boolean;
+  /** Select steps: the picked row, or rows for `selectMode: "multi"`. */
+  pick: (selection: unknown) => void;
+  canGoBack: boolean;
+  back: () => void;
+  /** A newer wizard mounted: show this one closed. pick, submit and back then do nothing. */
+  frozen: boolean;
+  done: boolean;
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function WizardRunner({ intent, onDone }: WizardRunnerProps) {
-  // A procedure that writes mid-flow is refused here; show why instead of crashing.
+/**
+ * The wizard's behaviour, for rendering it your own way. It keeps the safety rules:
+ * automatic reads run once (StrictMode's double mount included) and never a write;
+ * calls are cancelled on unmount; a result only applies to the step it was for; Back
+ * never goes past a write or while a submit runs; onDone fires once.
+ */
+export function useWizard(intent: McpIntent, { onDone }: { onDone?: (state: WizardState) => void } = {}): WizardController {
+  // A procedure that writes mid-flow is refused here; report why instead of crashing.
   const [start] = useState(() => {
     try {
       return { state: buildWizard(intent), error: null };
@@ -39,19 +82,18 @@ export function WizardRunner({ intent, onDone }: WizardRunnerProps) {
       return { state: null, error: message(error) };
     }
   });
-  if (!start.state) return <p role="alert">{start.error}</p>;
-  return <Runner initial={start.state} onDone={onDone} />;
-}
-
-function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: WizardState) => void }) {
-  const [state, setState] = useState(initial);
-  const [superseded, setSuperseded] = useState(false);
-  // A newer runner means the user moved on: freeze this one if it's unfinished.
-  useEffect(() => claimWizard(() => setSuperseded(true)), []);
+  const [state, setState] = useState<WizardState | null>(start.state);
   // Advance from the latest state, so a late result can't apply to a step it doesn't belong to.
   const latest = useRef(state);
   const done = useRef(onDone);
   done.current = onDone;
+  const [superseded, setSuperseded] = useState(false);
+  const supersededRef = useRef(false);
+  // A newer wizard means the user moved on: freeze this one if it's unfinished.
+  useEffect(
+    () => (start.state ? claimWizard(() => ((supersededRef.current = true), setSuperseded(true))) : undefined),
+    [start.state],
+  );
   const [auto, setAuto] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
   // Form submits are cancelled on unmount (logout, user switch), so a late result can't land.
   const mounted = useRef(new AbortController());
@@ -60,43 +102,27 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
     mounted.current = controller;
     return () => controller.abort();
   }, []);
-  const step = isDone(state) ? null : currentStep(state);
-
-  const advance = (contribution: StepContribution, stepId: string) => {
-    const next = advanceWith(latest.current, contribution, stepId);
-    latest.current = next;
-    setState(next);
-    if (isDone(next)) done.current?.(next);
-  };
-
   // Form submits in flight. Back waits for them: leaving the step would unmount the
   // form's submission guard while its write runs, and coming back would allow a second
   // write (new idempotency key) and still accept the first one's late completion.
   const [manual, setManual] = useState(0);
   const manualRef = useRef(0);
 
-  const back = (stepId: string) => {
-    if (manualRef.current > 0) return;
-    const next = goBack(latest.current, stepId);
+  const step = state && !isDone(state) ? currentStep(state) : null;
+  const frozen = superseded && step !== null;
+
+  const set = (next: WizardState) => {
     latest.current = next;
     setState(next);
   };
-
-  const run = async (
-    current: StepDescriptor,
-    input: Record<string, unknown>,
-    { idempotencyKey, signal = mounted.current.signal }: { idempotencyKey?: string; signal?: AbortSignal } = {},
-  ) => {
+  const advance = (contribution: StepContribution, stepId: string) => {
+    const next = advanceWith(latest.current!, contribution, stepId);
+    set(next);
+    if (isDone(next)) done.current?.(next);
+  };
+  const run = async (current: StepDescriptor, input: Values, { idempotencyKey, signal = mounted.current.signal }: { idempotencyKey?: string; signal?: AbortSignal } = {}) => {
     const result = await executeTool(current.toolName!, input, { idempotencyKey, signal });
     advance({ input, result }, current.stepId);
-  };
-
-  const runAuto = (current: StepDescriptor, signal: AbortSignal) => {
-    setAuto({ pending: true, error: null });
-    run(current, current.inputs, { signal }).then(
-      () => setAuto({ pending: false, error: null }),
-      (error) => !signal.aborted && setAuto({ pending: false, error: message(error) }),
-    );
   };
 
   // The effect's own signal: StrictMode's extra mount aborts the first run and starts
@@ -105,76 +131,149 @@ function Runner({ initial, onDone }: { initial: WizardState; onDone?: (state: Wi
   useEffect(() => {
     if (!step?.autoRun) return;
     const controller = new AbortController();
-    runAuto(step, controller.signal);
+    setAuto({ pending: true, error: null });
+    run(step, step.inputs, { signal: controller.signal }).then(
+      () => setAuto({ pending: false, error: null }),
+      (error) => !controller.signal.aborted && setAuto({ pending: false, error: message(error) }),
+    );
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step?.stepId, retries]);
 
-  // Frozen, not removed: what the user saw stays on screen. A request already in flight
-  // still lands (aborting a write midway would leave its outcome unknown).
-  const frozen = superseded && step !== null;
-  return (
-    <fieldset disabled={frozen} aria-busy={auto.pending} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-      {frozen && <p role="status">Closed: a newer request replaced this one.</p>}
-      {state.flow.steps.map(({ id, tool, view }) => {
+  const results: WizardResult[] = state
+    ? state.flow.steps.flatMap(({ id, tool, view }) => {
         const entry = state.context[id];
-        if (!tool || entry?.result === undefined) return null;
-        const { Component, config } = view
-          ? { Component: getViewByName(view), config: undefined }
-          : getToolDisplay(tool, entry.result);
-        return <Component key={id} toolName={tool} input={entry.input ?? {}} result={entry.result} config={config} />;
-      })}
+        if (!tool || entry?.result === undefined) return [];
+        const { Component, config } = view ? { Component: getViewByName(view), config: undefined } : getToolDisplay(tool, entry.result);
+        return [{ stepId: id, toolName: tool, input: entry.input ?? {}, result: entry.result, View: Component, config }];
+      })
+    : [];
+
+  return {
+    error: start.error,
+    state,
+    step,
+    results,
+    loading: auto.pending,
+    loadError: auto.error,
+    retry: () => setRetries((count) => count + 1),
+    submit: async (values, { idempotencyKey }) => {
+      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
+      if (!current?.toolName || supersededRef.current) return;
+      manualRef.current++;
+      setManual((count) => count + 1);
+      try {
+        await run(current, values, { idempotencyKey });
+      } finally {
+        manualRef.current--;
+        setManual((count) => count - 1);
+      }
+    },
+    submitting: manual > 0,
+    pick: (selection) => {
+      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
+      if (current?.kind !== "select" || supersededRef.current) return;
+      advance({ selection }, current.stepId);
+    },
+    canGoBack: !!step?.canGoBack && !auto.pending && manual === 0 && !frozen,
+    back: () => {
+      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
+      if (!current?.canGoBack || manualRef.current > 0 || supersededRef.current) return;
+      set(goBack(latest.current!, current.stepId));
+    },
+    frozen,
+    done: !!state && isDone(state),
+  };
+}
+
+/** The pieces of WizardRunner's look; replace any of them (see WizardRunnerProps.components). */
+export type WizardComponents = {
+  /**
+   * Around everything; `frozen` when a newer wizard replaced this one, `busy` while a read
+   * runs. `wizard` is the whole controller, e.g. for a "Step 2 of 4" header.
+   */
+  Frame: ComponentType<{ frozen: boolean; busy: boolean; wizard: WizardController; children: ReactNode }>;
+  /** A select step's row picker; `step.selectLabels` has each row as text. Remounted per step. */
+  SelectStep: ComponentType<{ step: StepDescriptor; onPick: (selection: unknown) => void }>;
+  /** A form step. The default is ToolForm, which uses your registered field components. */
+  Form: ComponentType<{ step: StepDescriptor; spec: FormSpec; initial: Values; submitLabel: string; onSubmit: Submit }>;
+  /** An automatic read: loading, or its error with a retry. */
+  Status: ComponentType<{ loading: boolean; error: string | null; onRetry: () => void }>;
+  /** Shown when Back is allowed. */
+  Back: ComponentType<{ onBack: () => void }>;
+};
+
+export type WizardRunnerProps = {
+  intent: McpIntent;
+  /** Called once when the last step completes, with every step's input and result. */
+  onDone?: (state: WizardState) => void;
+  /** Replace pieces of the look for this runner; configureMcpReact({ wizard }) sets them app-wide. */
+  components?: Partial<WizardComponents>;
+};
+
+export function WizardRunner({ intent, onDone, components }: WizardRunnerProps) {
+  const wizard = useWizard(intent, { onDone });
+  const { Frame, SelectStep, Form, Status, Back } = { ...DEFAULTS, ...resolveWizardComponents(), ...components };
+  if (wizard.error) return <p role="alert">{wizard.error}</p>;
+  const { step } = wizard;
+  return (
+    <Frame frozen={wizard.frozen} busy={wizard.loading} wizard={wizard}>
+      {wizard.results.map(({ stepId, toolName, input, result, View, config }) => (
+        <View key={stepId} toolName={toolName} input={input} result={result} config={config} />
+      ))}
       {step?.kind === "select" ? (
-        <SelectStep key={step.stepId} step={step} onPick={(selection) => advance({ selection }, step.stepId)} />
+        <SelectStep key={step.stepId} step={step} onPick={wizard.pick} />
       ) : step?.autoRun ? (
-        <>
-          {auto.pending && <p role="status">Loading…</p>}
-          {auto.error && (
-            <>
-              <p role="alert">{auto.error}</p>
-              <button type="button" onClick={() => setRetries((count) => count + 1)}>
-                Retry
-              </button>
-            </>
-          )}
-        </>
+        <Status loading={wizard.loading} error={wizard.loadError} onRetry={wizard.retry} />
       ) : step?.form ? (
-        <ToolForm
+        <Form
           key={step.stepId}
+          step={step}
           spec={step.form}
           initial={{ ...step.inputs, ...step.previous?.input }}
           submitLabel={step.action.label}
-          onSubmit={async (values, { idempotencyKey }) => {
-            manualRef.current++;
-            setManual((count) => count + 1);
-            try {
-              await run(step, values, { idempotencyKey });
-            } finally {
-              manualRef.current--;
-              setManual((count) => count - 1);
-            }
-          }}
+          onSubmit={wizard.submit}
         />
       ) : null}
-      {step?.canGoBack && !auto.pending && manual === 0 && (
-        <button type="button" onClick={() => back(step.stepId)}>
-          Back
-        </button>
-      )}
-    </fieldset>
+      {wizard.canGoBack && <Back onBack={wizard.back} />}
+    </Frame>
   );
 }
 
-// ponytail: guesses a row's label from common keys; add a label template to select steps
-// when this guesses wrong.
-function itemLabel(item: unknown): string {
-  if (item == null || typeof item !== "object") return String(item);
-  const row = item as Record<string, unknown>;
-  const key = ["label", "name", "title", "sku", "id"].find((k) => row[k] != null);
-  return key ? String(row[key]) : safeStringify(item);
-}
+const DEFAULTS: WizardComponents = {
+  // Frozen, not removed: what the user saw stays on screen. A request already in flight
+  // still lands (aborting a write midway would leave its outcome unknown).
+  Frame: ({ frozen, busy, children }) => (
+    <fieldset disabled={frozen} aria-busy={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {frozen && <p role="status">Closed: a newer request replaced this one.</p>}
+      {children}
+    </fieldset>
+  ),
+  SelectStep: DefaultSelectStep,
+  Form: ({ spec, initial, submitLabel, onSubmit }) => (
+    <ToolForm spec={spec} initial={initial} submitLabel={submitLabel} onSubmit={onSubmit} />
+  ),
+  Status: ({ loading, error, onRetry }) => (
+    <>
+      {loading && <p role="status">Loading…</p>}
+      {error && (
+        <>
+          <p role="alert">{error}</p>
+          <button type="button" onClick={onRetry}>
+            Retry
+          </button>
+        </>
+      )}
+    </>
+  ),
+  Back: ({ onBack }) => (
+    <button type="button" onClick={onBack}>
+      Back
+    </button>
+  ),
+};
 
-function SelectStep({ step, onPick }: { step: StepDescriptor; onPick: (selection: unknown) => void }) {
+function DefaultSelectStep({ step, onPick }: { step: StepDescriptor; onPick: (selection: unknown) => void }) {
   const items = step.selectFrom ?? [];
   const multiple = step.selectMode === "multi";
   // Back to this step: start from the earlier pick (rows matched by content).
@@ -192,7 +291,7 @@ function SelectStep({ step, onPick }: { step: StepDescriptor; onPick: (selection
     >
       {items.length === 0 && <p>Nothing to choose from</p>}
       <ul>
-        {items.map((item, index) => (
+        {items.map((_, index) => (
           <li key={index}>
             <label>
               <input
@@ -201,7 +300,7 @@ function SelectStep({ step, onPick }: { step: StepDescriptor; onPick: (selection
                 checked={chosen.includes(index)}
                 onChange={() => toggle(index)}
               />
-              {itemLabel(item)}
+              {step.selectLabels?.[index]}
             </label>
           </li>
         ))}

@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import { McpView } from "@zawmoelwin/mcp-view/vue";
 import App from "./App.vue";
 import TagPicker from "./fields/TagPicker.vue";
+import StepFrame from "./wizard/StepFrame.vue";
 import "../../shared/styles.css";
 
 createApp(App)
@@ -11,5 +12,7 @@ createApp(App)
     viewModules: import.meta.glob("./mcp-views/*", { eager: true }),
     // Form fields by type; types not listed keep the built-in inputs.
     fields: { multiselect: TagPicker },
+    // WizardRunner's pieces; unlisted ones (row picker, form, status, Back) keep the default.
+    wizard: { Frame: StepFrame },
   })
   .mount("#root");

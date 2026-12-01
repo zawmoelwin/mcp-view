@@ -248,6 +248,11 @@ export type FlowStep = {
   autoRun?: boolean;
   /** form steps: the LLM-built form to render for `tool`. */
   form?: FormSpec;
+  /**
+   * select steps: how each row reads, a template like "{carrier} · {price} EUR" or one
+   * field's path. Without it, the first of label, name, title, …, sku, id.
+   */
+  label?: string;
   /** button label override for non-final / final steps. */
   nextLabel?: string;
   submitLabel?: string;
@@ -298,6 +303,8 @@ export type StepDescriptor = {
   viewKey?: string;
   /** select steps: the resolved array to choose from. */
   selectFrom?: unknown[];
+  /** select steps: each row of `selectFrom` as text, from the step's `label` template. */
+  selectLabels?: string[];
   selectMode?: "single" | "multi";
   /** resolved inputs (refs + auto-carry) to prefill a form / feed an autoRun. */
   inputs: Record<string, unknown>;

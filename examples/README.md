@@ -27,6 +27,10 @@ The library needs three things from you, and the example has nothing else:
 
 Optional: `*/src/fields/TagPicker.*` is a custom multiselect, registered in `main.*`
 with `fields: { multiselect: TagPicker }`. Every multiselect in every form uses it.
+`*/src/wizard/StepFrame.*` replaces the wizard's frame, registered with
+`wizard: { Frame: StepFrame }`: flows get a "step 2 of 5" header, and everything inside
+stays the default. The flows' `select` steps name their rows with `label` templates
+("DHL Express · 9.4 EUR · 1 days"). See "Customize the wizard" in the root README.
 
 The rest is the demo: `shared/backend.ts` is the fake backend (the transport the apps and
 the driver share), `shared/chat.ts` is the chat (chips, the regex stand-in, the Claude

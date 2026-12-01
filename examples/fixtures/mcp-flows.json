@@ -32,7 +32,8 @@
           "kind": "select",
           "from": "$.order.result.lines",
           "selectMode": "multi",
-          "nextLabel": "Find carriers"
+          "nextLabel": "Find carriers",
+          "label": "{qty} × {sku} at {price}"
         },
         {
           "id": "quote",
@@ -52,7 +53,8 @@
           "kind": "select",
           "from": "$.quote.result.rates",
           "selectMode": "single",
-          "nextLabel": "Apply"
+          "nextLabel": "Apply",
+          "label": "{carrier} · {price} EUR · {eta_days} days"
         },
         {
           "id": "apply",
@@ -135,7 +137,8 @@
           "kind": "select",
           "from": "$.search.result",
           "selectMode": "single",
-          "nextLabel": "Refund it"
+          "nextLabel": "Refund it",
+          "label": "#{id} · {customer} · {total} {currency} · {status}"
         },
         {
           "id": "refund",

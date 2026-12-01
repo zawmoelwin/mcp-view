@@ -48,6 +48,19 @@ describe("wizard reducer", () => {
     expect(currentStep(s).inputs).toMatchObject({ order_id: 42 });
   });
 
+  it("labels select rows by the step's template, else by a common key", () => {
+    const flow: FlowDef = { label: "x", steps: [
+      { id: "order", kind: "tool", tool: "get_order" },
+      { id: "rate", kind: "select", from: "$.order.result.rates", label: "{carrier} · {price} EUR" },
+      { id: "line", kind: "select", from: "$.order.result.lines" },
+    ] };
+    let s = createWizard(flow);
+    s = advanceWith(s, { result: { rates: [{ carrier: "DHL", price: 9.4 }], lines: [{ name: "Widget", sku: "w-1" }, 5] } });
+    expect(currentStep(s).selectLabels).toEqual(["DHL · 9.4 EUR"]);
+    s = advanceWith(s, { selection: { carrier: "DHL", price: 9.4 } });
+    expect(currentStep(s).selectLabels).toEqual(["Widget", "5"]);
+  });
+
   it("resolves $.step refs from accumulated context", () => {
     let s = createWizard(carrierFlow);
     s = advanceWith(s, { input: { order_id: 7 }, result: { id: 7, lines: [{ id: 11 }, { id: 12 }] } });
