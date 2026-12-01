@@ -271,6 +271,16 @@ function rowLabel(row: Record<string, unknown>): string {
 }
 
 /** "name" → row.name; "{sku} · {customer.name}" → filled template. */
+/**
+ * How a row reads in a list: the `label` template ("{name} · {email}", or one field's
+ * path), else the first of a few common keys (label, name, title, …, id).
+ */
+export function itemLabel(item: unknown, label?: string): string {
+  if (item == null || typeof item !== "object") return String(item);
+  const row = item as Record<string, unknown>;
+  return (label && formatLabel(label, row)) || rowLabel(row);
+}
+
 function formatLabel(label: string, row: Record<string, unknown>): string {
   if (!label.includes("{")) return String(get(row, label) ?? "");
   return label.replace(/\{([^}]+)\}/g, (_, k: string) => String(get(row, k) ?? ""));
