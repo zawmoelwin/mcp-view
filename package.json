@@ -1,12 +1,14 @@
 {
   "name": "@zawmoelwin/mcp-view",
   "version": "0.1.0",
-  "description": "A plug-and-play layer that turns MCP tools into rendered UI and composes them into wizards, driven by JSON config. Agnostic core + React and Vue adapters.",
+  "description": "Turns MCP tools into views, forms and wizards in your own chat UI, driven by JSON config. Framework-free core controllers, with React and Vue adapters.",
   "keywords": [
     "mcp",
     "model-context-protocol",
     "react",
+    "vue",
     "ui",
+    "forms",
     "wizard",
     "tools"
   ],
@@ -51,7 +53,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run build"
+    "prepare": "tsdown",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "peerDependencies": {
     "react": ">=18",
