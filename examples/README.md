@@ -1,13 +1,15 @@
 # Examples
 
-The same chat app twice, once on the React adapter and once on the Vue adapter, over one
-fake backend. Each tool call in the chat is rendered by `WizardRunner`: a read shows its
-view, a write shows a form, and a flow or procedure runs step by step.
+The same chat app three times over one fake backend: on the React adapter, on the Vue
+adapter, and on Svelte, which has no adapter in the library. Each tool call in the chat
+is rendered as a wizard: a read shows its view, a write shows a form, and a flow or
+procedure runs step by step.
 
 ```bash
 cd examples && npm install
 npm run dev:react            # http://localhost:5199
 npm run dev:vue              # http://localhost:5200
+npm run dev:svelte           # http://localhost:5300
 CLAUDE=1 npm run dev:react   # chat with Claude instead of the regex stand-in
 ```
 
@@ -34,7 +36,26 @@ stays the default. The flows' `select` steps name their rows with `label` templa
 
 The rest is the demo: `shared/backend.ts` is the fake backend (the transport the apps and
 the driver share), `shared/chat.ts` is the chat (chips, the regex stand-in, the Claude
-loop), and `fixtures/` holds the three JSON files, served as both apps' public dir.
+loop), and `fixtures/` holds the three JSON files, served as every app's public dir.
+
+## Svelte: a framework with no adapter
+
+`svelte-app/` shows how to connect a UI framework the library doesn't ship. Everything
+framework-specific is in `svelte-app/src/mcp/`:
+
+| File | What it does | Built on (core) |
+| --- | --- | --- |
+| `Wizard.svelte` | The wizard: results, row picker, form step, loading and Retry, Back, the frozen state | `createWizardController` |
+| `ToolForm.svelte` | A tool form: fields, "Also sent", confirm, errors | `createFormGuard`, `createFormController` |
+| `OptionPicker.svelte` | Search, paging, filters and cascading lists for `select` / `multiselect` fields | `loadOptions`, `sourceFilters`, `missingDeps`, `missingFilters` |
+| `Input.svelte` | Checkbox, date, number, text and JSON inputs | `toDateInput`, `fromDateInput` |
+| `registry.ts` | View names to Svelte components | `createRegistry`, `resolveView` |
+
+None of the wizard's or the form's rules are written again here. Automatic reads,
+cancelling on unmount, stale results, Back, `onDone`, freezing an older wizard,
+validation, confirmation and idempotency keys all come from the two controllers. The
+chips behave the same as in the React and Vue apps. The Svelte app has no `TagPicker`
+or `StepFrame`: it draws its own markup, so the step header is in `Wizard.svelte`.
 
 ## Try it
 

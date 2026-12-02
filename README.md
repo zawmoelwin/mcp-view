@@ -1540,7 +1540,9 @@ markup. The React and Vue adapters do this, and each binding is approximately 15
    `resolveView(toolName, result)` from core to get the name.
 
 Refer to `react/wizard.tsx` and `vue/wizard.ts` (`useWizard`), and to `react/form.tsx` and
-`vue/form.ts` (`ToolForm`), for complete bindings.
+`vue/form.ts` (`ToolForm`), for complete bindings. `examples/svelte-app/src/mcp/` is a
+complete adapter for Svelte, which the library does not ship: the wizard, the form, the
+picker, the inputs and the view registry, in five files.
 
 ---
 
