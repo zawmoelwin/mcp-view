@@ -1,7 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
 import { Fragment, useRef, useState, type FormEvent } from "react";
 import { getMcpToolByName, isReadOnlyTool } from "../core/config";
-import { dependsOn, fieldComponentProps, resolveSpec } from "../core/form";
+import { dependsOn, fieldComponentProps, initialValues, resolveSpec, validateValues, withRequiredFields } from "../core/form";
 import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
@@ -24,8 +24,6 @@ export type ToolFormProps = {
   onSubmit: (values: Values, submit: { idempotencyKey: string }) => void | Promise<void>;
 };
 
-const isEmpty = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
-
 type Guard = {
   submission: ReturnType<typeof createSubmission<[Values, { idempotencyKey: string }], void>>;
   status: SubmissionState;
@@ -46,7 +44,7 @@ export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
   return (
     <Form
       key={JSON.stringify([spec, initial])}
-      spec={resolveSpec(spec, initial)}
+      spec={resolveSpec(withRequiredFields(spec, initial), initial)}
       initial={initial}
       {...props}
       guard={{ submission, status, setStatus }}
@@ -73,11 +71,7 @@ function Form({
   const tool = getMcpToolByName(spec.tool);
   const needsConfirm = confirmWrites && !isReadOnlyTool(tool);
   const [confirming, setConfirming] = useState(false);
-  const [values, setValues] = useState<Values>(() => {
-    const defaults: Values = {};
-    for (const field of spec.fields) if (field.default !== undefined) defaults[field.name] = field.default;
-    return { ...defaults, ...initial };
-  });
+  const [values, setValues] = useState<Values>(() => initialValues(spec, initial));
 
   const setField = (name: string, value: unknown) => {
     setConfirming(false); // the user confirmed the old values, not these
@@ -101,10 +95,10 @@ function Form({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (submission.state.pending || (done && !allowResubmit)) return;
-    // Pickers cannot use native required validation; JSON validity is checked by the browser.
-    const missing = spec.fields.filter((field) => field.required && isEmpty(values[field.name]));
-    if (missing.length > 0) {
-      setStatus({ pending: false, error: `Required: ${missing.map((field) => field.label ?? field.name).join(", ")}` });
+    // Pickers and custom fields have no native validation; JSON validity is checked by the browser.
+    const invalid = validateValues(spec, values);
+    if (invalid) {
+      setStatus({ pending: false, error: invalid });
       return;
     }
     if (needsConfirm && !confirming) {

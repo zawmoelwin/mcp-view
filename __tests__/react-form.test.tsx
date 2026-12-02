@@ -515,3 +515,26 @@ describe("ToolForm", () => {
   });
 });
 
+
+describe("ToolForm validation", () => {
+  const spec: FormSpec = {
+    tool: "list",
+    fields: [
+      { name: "amount", type: "number", required: true, minimum: 1 },
+      { name: "notify", type: "boolean", required: true },
+    ],
+  };
+
+  it("submits an untouched required checkbox as false, and blocks a value below the minimum", async () => {
+    await configure(async () => null);
+    const onSubmit = vi.fn();
+    await act(async () => root.render(<ToolForm spec={spec} initial={{ amount: -5 }} confirmWrites={false} onSubmit={onSubmit} />));
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("amount must be at least 1");
+    expect(container.querySelector('input[type="number"]')!.getAttribute("min")).toBe("1");
+    await change(container.querySelector('input[type="number"]') as HTMLInputElement, "3");
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith({ amount: 3, notify: false }, KEY);
+  });
+});

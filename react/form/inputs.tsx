@@ -52,6 +52,11 @@ export function PlainInput({ field, value, onChange }: FieldProps) {
       aria-label={name}
       type={numeric ? "number" : "text"}
       step={field.type === "integer" ? 1 : "any"}
+      // Native limits for a quick browser message; validateValues checks them on submit too.
+      min={numeric ? field.minimum : undefined}
+      max={numeric ? field.maximum : undefined}
+      minLength={numeric ? undefined : field.minLength}
+      maxLength={numeric ? undefined : field.maxLength}
       value={value == null ? "" : String(value)}
       onChange={(event) => {
         const raw = event.target.value;

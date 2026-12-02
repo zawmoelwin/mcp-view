@@ -61,6 +61,11 @@ export const PlainInput = defineComponent({
         "aria-label": name,
         type: numeric ? "number" : "text",
         step: field.type === "integer" ? 1 : "any",
+        // Native limits for a quick browser message; validateValues checks them on submit too.
+        min: numeric ? field.minimum : undefined,
+        max: numeric ? field.maximum : undefined,
+        minlength: numeric ? undefined : field.minLength,
+        maxlength: numeric ? undefined : field.maxLength,
         value: value == null ? "" : String(value),
         onInput: (event: Event) => {
           const raw = (event.target as HTMLInputElement).value;
