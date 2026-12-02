@@ -1,8 +1,7 @@
 /** Renders an LLM-built form; the host executes the tool in onSubmit. */
-import { Fragment, useRef, useState, type FormEvent } from "react";
-import { getMcpToolByName, isReadOnlyTool } from "../core/config";
-import { dependsOn, fieldComponentProps, initialValues, resolveSpec, validateValues, withRequiredFields } from "../core/form";
-import { createSubmission, newIdempotencyKey, type SubmissionState } from "../core/submission";
+import { Fragment, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { fieldComponentProps } from "../core/form";
+import { createFormController, createFormGuard } from "../core/form-controller";
 import type { FormSpec } from "../core/types";
 import { JsonInput, PlainInput } from "./form/inputs";
 import { OptionPicker } from "./form/option-picker";
@@ -24,107 +23,36 @@ export type ToolFormProps = {
   onSubmit: (values: Values, submit: { idempotencyKey: string }) => void | Promise<void>;
 };
 
-type Guard = {
-  submission: ReturnType<typeof createSubmission<[Values, { idempotencyKey: string }], void>>;
-  status: SubmissionState;
-  setStatus: (status: SubmissionState) => void;
-};
-
-export function ToolForm({ spec, initial = {}, ...props }: ToolFormProps) {
+export function ToolForm({ spec, initial = {}, confirmWrites = true, allowResubmit = false, submitLabel, onSubmit }: ToolFormProps) {
   // The submission guard lives here, outside the keyed Form, so a remount while a submit
   // is in flight (parent passes a new prefill) can't reset it and allow a second submit.
-  const [status, setStatus] = useState<SubmissionState>({ pending: false, error: null });
-  const submitCallback = useRef(props.onSubmit);
-  submitCallback.current = props.onSubmit;
-  const [submission] = useState(() => createSubmission(
-    (input: Values, submit: { idempotencyKey: string }) => submitCallback.current(input, submit),
-    setStatus,
-  ));
+  const submitCallback = useRef(onSubmit);
+  submitCallback.current = onSubmit;
+  const [guard] = useState(() => createFormGuard((values, submit) => submitCallback.current(values, submit)));
   // Compare JSON contents so equivalent objects from a parent render preserve edits.
   return (
     <Form
-      key={JSON.stringify([spec, initial])}
-      spec={resolveSpec(withRequiredFields(spec, initial), initial)}
-      initial={initial}
-      {...props}
-      guard={{ submission, status, setStatus }}
+      key={JSON.stringify([spec, initial, confirmWrites, allowResubmit])}
+      options={{ spec, initial, confirmWrites, allowResubmit, guard }}
+      submitLabel={submitLabel}
     />
   );
 }
 
-function Form({
-  spec,
-  initial,
-  submitLabel,
-  confirmWrites = true,
-  allowResubmit = false,
-  guard,
-}: ToolFormProps & { guard: Guard }) {
-  const { submission, status, setStatus } = guard;
-  const [done, setDone] = useState(false);
-  // One key per set of values: retries after a failure reuse it, so a request that
-  // reached the server before failing isn't applied twice. Edits start a new one.
-  const idempotencyKey = useRef(newIdempotencyKey());
-  const locked = status.pending || (done && !allowResubmit);
-  // Labels in the spec come from the model and can say anything ("Search" on a refund);
-  // the tool's identity and description come from mcp-tools.json.
-  const tool = getMcpToolByName(spec.tool);
-  const needsConfirm = confirmWrites && !isReadOnlyTool(tool);
-  const [confirming, setConfirming] = useState(false);
-  const [values, setValues] = useState<Values>(() => initialValues(spec, initial));
-
-  const setField = (name: string, value: unknown) => {
-    setConfirming(false); // the user confirmed the old values, not these
-    idempotencyKey.current = newIdempotencyKey();
-    setValues((previous) => {
-      if (Object.is(previous[name], value)) return previous;
-      const next = { ...previous, [name]: value };
-      const cleared = new Set([name]);
-      // Walk every downstream dependency once, even when fields are out of order or cyclic.
-      for (const changed of cleared) {
-        for (const field of spec.fields) {
-          if (cleared.has(field.name) || !dependsOn(field).includes(changed)) continue;
-          cleared.add(field.name);
-          delete next[field.name];
-        }
-      }
-      return next;
-    });
-  };
-
-  const submit = async (event: FormEvent) => {
+function Form({ options, submitLabel }: { options: Parameters<typeof createFormController>[0]; submitLabel?: string }) {
+  const [form] = useState(() => createFormController(options));
+  const { spec, values, extra, tool, confirming, done, locked, pending, error } = useSyncExternalStore(form.subscribe, form.get, form.get);
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (submission.state.pending || (done && !allowResubmit)) return;
-    // Pickers and custom fields have no native validation; JSON validity is checked by the browser.
-    const invalid = validateValues(spec, values);
-    if (invalid) {
-      setStatus({ pending: false, error: invalid });
-      return;
-    }
-    if (needsConfirm && !confirming) {
-      setConfirming(true);
-      return;
-    }
-    setConfirming(false);
-    try {
-      await submission.run(values, { idempotencyKey: idempotencyKey.current });
-      setDone(true);
-      idempotencyKey.current = newIdempotencyKey(); // only reachable again with allowResubmit
-    } catch {
-      // The controller reports the error through setStatus for rendering below.
-    }
+    void form.submit();
   };
 
   // Prefilled values with no field (e.g. from the intent's params) are still submitted,
-  // so show them; otherwise an LLM could attach an unseen `amount` or `force: true`.
-  const extra = Object.keys(values).filter(
-    (name) => values[name] !== undefined && !spec.fields.some((field) => field.name === name),
-  );
-
+  // so `extra` lists them; otherwise an LLM could attach an unseen `amount` or `force: true`.
   return (
-    <form onSubmit={submit} aria-busy={status.pending}>
+    <form onSubmit={submit} aria-busy={pending}>
       {spec.fields.map((field) => {
-        const props = { field, value: values[field.name], onChange: (value: unknown) => setField(field.name, value) };
+        const props = { field, value: values[field.name], onChange: (value: unknown) => form.setField(field.name, value) };
         const Custom = resolveField(field.type);
         return (
           <fieldset key={field.name} title={field.description} disabled={locked}>
@@ -166,10 +94,10 @@ function Form({
           This can change data. Check the values above, then confirm to run <code>{spec.tool}</code>.
         </p>
       )}
-      {done && !status.pending && !status.error && <p role="status">Submitted</p>}
-      {status.error && <p role="alert">{status.error}</p>}
+      {done && !pending && !error && <p role="status">Submitted</p>}
+      {error && <p role="alert">{error}</p>}
       {confirming && (
-        <button type="button" onClick={() => setConfirming(false)}>
+        <button type="button" onClick={form.cancelConfirm}>
           Back
         </button>
       )}

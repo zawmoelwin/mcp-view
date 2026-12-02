@@ -6,21 +6,15 @@
  * useWizard() is the behaviour with no markup; WizardRunner is its default look, whose
  * pieces (row picker, form, status, Back, frame) can be swapped per runner or app-wide.
  */
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import {
-  advanceWith,
-  buildWizard,
-  claimWizard,
-  currentStep,
-  executeTool,
-  goBack,
-  isDone,
+  createWizardController,
   previousPick,
   type FormSpec,
   type McpIntent,
-  type StepContribution,
   type StepDescriptor,
   type WizardState,
+  type WizardStepResult,
 } from "../core";
 import { ToolForm } from "./form";
 import { resolveWizardComponents } from "./registry";
@@ -65,125 +59,27 @@ export type WizardController = {
   done: boolean;
 };
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /**
- * The wizard's behaviour, for rendering it your own way. It keeps the safety rules:
- * automatic reads run once (StrictMode's double mount included) and never a write;
- * calls are cancelled on unmount; a result only applies to the step it was for; Back
- * never goes past a write or while a submit runs; onDone fires once.
+ * The wizard's behaviour, for rendering it your own way: createWizardController (core)
+ * bound to React. The safety rules live in core: automatic reads run once (StrictMode's
+ * double mount included) and never a write; calls are cancelled on unmount; a result
+ * only applies to the step it was for; Back never goes past a write or while a submit
+ * runs; onDone fires once.
  */
 export function useWizard(intent: McpIntent, { onDone }: { onDone?: (state: WizardState) => void } = {}): WizardController {
-  // A procedure that writes mid-flow is refused here; report why instead of crashing.
-  const [start] = useState(() => {
-    try {
-      return { state: buildWizard(intent), error: null };
-    } catch (error) {
-      return { state: null, error: message(error) };
-    }
-  });
-  const [state, setState] = useState<WizardState | null>(start.state);
-  // Advance from the latest state, so a late result can't apply to a step it doesn't belong to.
-  const latest = useRef(state);
   const done = useRef(onDone);
   done.current = onDone;
-  const [superseded, setSuperseded] = useState(false);
-  const supersededRef = useRef(false);
-  // A newer wizard means the user moved on: freeze this one if it's unfinished.
-  useEffect(
-    () => (start.state ? claimWizard(() => ((supersededRef.current = true), setSuperseded(true))) : undefined),
-    [start.state],
-  );
-  const [auto, setAuto] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
-  // Form submits are cancelled on unmount (logout, user switch), so a late result can't land.
-  const mounted = useRef(new AbortController());
-  useEffect(() => {
-    const controller = new AbortController();
-    mounted.current = controller;
-    return () => controller.abort();
-  }, []);
-  // Form submits in flight. Back waits for them: leaving the step would unmount the
-  // form's submission guard while its write runs, and coming back would allow a second
-  // write (new idempotency key) and still accept the first one's late completion.
-  const [manual, setManual] = useState(0);
-  const manualRef = useRef(0);
+  const [wizard] = useState(() => createWizardController(intent, { onDone: (state) => done.current?.(state) }));
+  useEffect(() => (wizard.start(), () => wizard.stop()), [wizard]);
+  const snapshot = useSyncExternalStore(wizard.subscribe, wizard.get, wizard.get);
+  const results = useMemo(() => snapshot.results.map(withView), [snapshot.results]);
+  return { ...snapshot, results, retry: wizard.retry, submit: wizard.submit, pick: wizard.pick, back: wizard.back };
+}
 
-  const step = state && !isDone(state) ? currentStep(state) : null;
-  const frozen = superseded && step !== null;
-
-  const set = (next: WizardState) => {
-    latest.current = next;
-    setState(next);
-  };
-  const advance = (contribution: StepContribution, stepId: string) => {
-    const next = advanceWith(latest.current!, contribution, stepId);
-    set(next);
-    if (isDone(next)) done.current?.(next);
-  };
-  const run = async (current: StepDescriptor, input: Values, { idempotencyKey, signal = mounted.current.signal }: { idempotencyKey?: string; signal?: AbortSignal } = {}) => {
-    const result = await executeTool(current.toolName!, input, { idempotencyKey, signal });
-    advance({ input, result }, current.stepId);
-  };
-
-  // The effect's own signal: StrictMode's extra mount aborts the first run and starts
-  // another, so only one result advances. autoRun is only ever true for reads.
-  const [retries, setRetries] = useState(0);
-  useEffect(() => {
-    if (!step?.autoRun) return;
-    const controller = new AbortController();
-    setAuto({ pending: true, error: null });
-    run(step, step.inputs, { signal: controller.signal }).then(
-      () => setAuto({ pending: false, error: null }),
-      (error) => !controller.signal.aborted && setAuto({ pending: false, error: message(error) }),
-    );
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step?.stepId, retries]);
-
-  const results: WizardResult[] = state
-    ? state.flow.steps.flatMap(({ id, tool, view }) => {
-        const entry = state.context[id];
-        if (!tool || entry?.result === undefined) return [];
-        const { Component, config } = view ? { Component: getViewByName(view), config: undefined } : getToolDisplay(tool, entry.result);
-        return [{ stepId: id, toolName: tool, input: entry.input ?? {}, result: entry.result, View: Component, config }];
-      })
-    : [];
-
-  return {
-    error: start.error,
-    state,
-    step,
-    results,
-    loading: auto.pending,
-    loadError: auto.error,
-    retry: () => setRetries((count) => count + 1),
-    submit: async (values, { idempotencyKey }) => {
-      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
-      if (!current?.toolName || supersededRef.current) return;
-      manualRef.current++;
-      setManual((count) => count + 1);
-      try {
-        await run(current, values, { idempotencyKey });
-      } finally {
-        manualRef.current--;
-        setManual((count) => count - 1);
-      }
-    },
-    submitting: manual > 0,
-    pick: (selection) => {
-      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
-      if (current?.kind !== "select" || supersededRef.current) return;
-      advance({ selection }, current.stepId);
-    },
-    canGoBack: !!step?.canGoBack && !auto.pending && manual === 0 && !frozen,
-    back: () => {
-      const current = latest.current && !isDone(latest.current) ? currentStep(latest.current) : null;
-      if (!current?.canGoBack || manualRef.current > 0 || supersededRef.current) return;
-      set(goBack(latest.current!, current.stepId));
-    },
-    frozen,
-    done: !!state && isDone(state),
-  };
+/** A result with the view mcp-views.json (or the step's own `view`) picks for it. */
+function withView({ view, ...entry }: WizardStepResult): WizardResult {
+  const { Component, config } = view ? { Component: getViewByName(view), config: undefined } : getToolDisplay(entry.toolName, entry.result);
+  return { ...entry, View: Component, config };
 }
 
 /** The pieces of WizardRunner's look; replace any of them (see WizardRunnerProps.components). */
