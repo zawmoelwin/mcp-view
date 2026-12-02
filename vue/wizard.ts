@@ -15,23 +15,17 @@ import {
   reactive,
   ref,
   shallowRef,
-  watch,
   type Component,
   type PropType,
 } from "vue";
 import {
-  advanceWith,
-  buildWizard,
-  claimWizard,
-  currentStep,
-  executeTool,
-  goBack,
-  isDone,
+  createWizardController,
   previousPick,
   type McpIntent,
-  type StepContribution,
   type StepDescriptor,
+  type WizardSnapshot,
   type WizardState,
+  type WizardStepResult,
 } from "../core";
 import { ToolForm } from "./form";
 import { resolveWizardComponents } from "./registry";
@@ -77,112 +71,39 @@ export type WizardController = {
   readonly done: boolean;
 };
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /**
- * The wizard's behaviour, for rendering it your own way; call it in setup(). It keeps the
- * safety rules: automatic reads run once and never a write; calls are cancelled on
- * unmount; a result only applies to the step it was for; Back never goes past a write or
- * while a submit runs; onDone fires once.
+ * The wizard's behaviour, for rendering it your own way; call it in setup().
+ * createWizardController (core) bound to Vue: the safety rules live in core.
  */
 export function useWizard(intent: McpIntent, { onDone }: { onDone?: (state: WizardState) => void } = {}): WizardController {
-  // A procedure that writes mid-flow is refused here; report why instead of crashing.
-  let startError: string | null = null;
-  const state = shallowRef<WizardState | null>(null);
-  try {
-    state.value = buildWizard(intent);
-  } catch (error) {
-    startError = message(error);
-  }
-  const step = computed(() => (state.value && !isDone(state.value) ? currentStep(state.value) : null));
-  const auto = ref<{ pending: boolean; error: string | null }>({ pending: false, error: null });
-  // Form submits are cancelled on unmount (logout, user switch), so a late result can't land.
-  const mounted = new AbortController();
-  onUnmounted(() => mounted.abort());
-  // A newer wizard means the user moved on: freeze this one if it's unfinished.
-  const superseded = ref(false);
-  let release = () => {};
-  onMounted(() => {
-    if (state.value) release = claimWizard(() => (superseded.value = true));
-  });
-  onUnmounted(() => release());
-  // Form submits in flight. Back waits for them: leaving the step would unmount the
-  // form's submission guard while its write runs, and coming back would allow a second
-  // write (new idempotency key) and still accept the first one's late completion.
-  const manual = ref(0);
-
-  // Advances from the latest state, so a late result can't apply to a step it doesn't belong to.
-  const advance = (contribution: StepContribution, stepId: string) => {
-    const next = advanceWith(state.value!, contribution, stepId);
-    state.value = next;
-    if (isDone(next)) onDone?.(next);
-  };
-  const run = async (current: StepDescriptor, input: Values, { idempotencyKey, signal = mounted.signal }: { idempotencyKey?: string; signal?: AbortSignal } = {}) => {
-    const result = await executeTool(current.toolName!, input, { idempotencyKey, signal });
-    advance({ input, result }, current.stepId);
-  };
-
-  // The watcher's own signal aborts the run of a step we already left. autoRun is only ever true for reads.
-  const retries = ref(0);
-  watch(
-    () => [step.value?.stepId, retries.value],
-    (_next, _previous, onCleanup) => {
-      const current = step.value;
-      if (!current?.autoRun) return;
-      const controller = new AbortController();
-      onCleanup(() => controller.abort());
-      auto.value = { pending: true, error: null };
-      run(current, current.inputs, { signal: controller.signal }).then(
-        () => (auto.value = { pending: false, error: null }),
-        (error) => !controller.signal.aborted && (auto.value = { pending: false, error: message(error) }),
-      );
-    },
-    { immediate: true },
-  );
-
-  const frozen = computed(() => superseded.value && step.value !== null);
+  const wizard = createWizardController(intent, { onDone: (state) => onDone?.(state) });
+  const snapshot = shallowRef(wizard.get());
+  const off = wizard.subscribe(() => (snapshot.value = wizard.get()));
+  onMounted(() => wizard.start());
+  onUnmounted(() => (wizard.stop(), off()));
+  const field = <K extends keyof WizardSnapshot>(key: K) => computed(() => snapshot.value[key]);
   return reactive({
-    error: startError,
-    state,
-    step,
-    results: computed<WizardResult[]>(() => {
-      if (!state.value) return [];
-      const { flow, context } = state.value;
-      return flow.steps.flatMap(({ id, tool, view }) => {
-        const entry = context[id];
-        if (!tool || entry?.result === undefined) return [];
-        const { Component, config } = view ? { Component: getViewByName(view), config: undefined } : getToolDisplay(tool, entry.result);
-        return [{ stepId: id, toolName: tool, input: entry.input ?? {}, result: entry.result, View: Component, config }];
-      });
-    }),
-    loading: computed(() => auto.value.pending),
-    loadError: computed(() => auto.value.error),
-    retry: () => void retries.value++,
-    submit: async (values: Values, { idempotencyKey }: { idempotencyKey: string }) => {
-      const current = step.value;
-      if (!current?.toolName || superseded.value) return;
-      manual.value++;
-      try {
-        await run(current, values, { idempotencyKey });
-      } finally {
-        manual.value--;
-      }
-    },
-    submitting: computed(() => manual.value > 0),
-    pick: (selection: unknown) => {
-      const current = step.value;
-      if (current?.kind !== "select" || superseded.value) return;
-      advance({ selection }, current.stepId);
-    },
-    canGoBack: computed(() => !!step.value?.canGoBack && !auto.value.pending && manual.value === 0 && !frozen.value),
-    back: () => {
-      const current = step.value;
-      if (!current?.canGoBack || manual.value > 0 || superseded.value) return;
-      state.value = goBack(state.value!, current.stepId);
-    },
-    frozen,
-    done: computed(() => !!state.value && isDone(state.value)),
+    error: snapshot.value.error,
+    state: field("state"),
+    step: field("step"),
+    results: computed(() => snapshot.value.results.map(withView)),
+    loading: field("loading"),
+    loadError: field("loadError"),
+    retry: wizard.retry,
+    submit: wizard.submit,
+    submitting: field("submitting"),
+    pick: wizard.pick,
+    canGoBack: field("canGoBack"),
+    back: wizard.back,
+    frozen: field("frozen"),
+    done: field("done"),
   }) as WizardController;
+}
+
+/** A result with the view mcp-views.json (or the step's own `view`) picks for it. */
+function withView({ view, ...entry }: WizardStepResult): WizardResult {
+  const { Component, config } = view ? { Component: getViewByName(view), config: undefined } : getToolDisplay(entry.toolName, entry.result);
+  return { ...entry, View: Component, config };
 }
 
 /**

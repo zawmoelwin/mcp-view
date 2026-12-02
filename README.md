@@ -1245,7 +1245,9 @@ the path of one field). If the step has no template, each row shows the first of
 `name`, `title`, …, `sku`, `id`. Model procedures can also set `label` on a step.
 
 **4. Everything.** `useWizard` is `WizardRunner` without the markup. It has the same
-behaviour, but you write the markup.
+behaviour, but you write the markup. Both `useWizard`s use `createWizardController` from
+core. For a different framework, or for no framework, use that controller directly.
+Refer to "Porting to another UI framework".
 
 ```tsx
 import { useWizard } from "@zawmoelwin/mcp-view/react";   // Vue: the same, in setup()
@@ -1476,6 +1478,8 @@ wizard state. When the current state is done, prevent all other network calls.
   `goBack(state, stepId?)`, `previousPick(step)`, `resolveStepInputs(step, ctx)`, `isDone(state)`
 - `buildWizard(intent)`, `flowToTool(name, flow)`, `getFlowsAsTools()`,
   `isFlowTool(tool)`
+- `createWizardController(intent, { onDone? })` → `{ get, subscribe, start, stop, retry, submit, pick, back }` — the wizard's behaviour with no UI framework (what `useWizard` wraps)
+- `createFormGuard(onSubmit)`, `createFormController({ spec, initial?, confirmWrites?, allowResubmit?, guard })` → `{ get, subscribe, setField, submit, cancelConfirm }` — `ToolForm`'s behaviour with no UI framework
 - types: `FlowDef`, `FlowStep`, `StepDescriptor`, `WizardState`, `McpIntent`, `Transport`, `AuthProvider`, `AuthResult`, `SubmissionState`, …
 
 These items are deprecated. The library keeps them for compatibility:
@@ -1504,13 +1508,39 @@ options. Use `resolveView` / `getFlow` instead.
 
 ## 5. Porting to another UI framework
 
-Write an adapter that has the same structure as `react/`:
-1. a registry that maps component **names** → the components of your framework,
-2. a resolver: `resolveView(toolName, result)` (from core) → name → component
-   (`createRegistry()` in `core/registry.ts` does the name → component part),
-3. a step that shows `currentStep(state)` and calls `advanceWith` on submit.
+The behaviour is in `core/`. An adapter only binds it to the framework and draws the
+markup. The React and Vue adapters do this, and each binding is approximately 15 lines.
 
-Use `core/` (config, executor, wizard, dispatch) again without changes.
+1. **The wizard.** Bind `createWizardController(intent, { onDone })` to your framework:
+
+   ```ts
+   const wizard = createWizardController(intent, { onDone });
+   const off = wizard.subscribe(() => render(wizard.get()));
+   wizard.start();            // on mount
+   // the UI calls wizard.pick(row), wizard.submit(values, { idempotencyKey }),
+   // wizard.back() and wizard.retry()
+   wizard.stop(); off();      // on unmount
+   ```
+
+   `get()` returns a snapshot with the same fields as `WizardController`. It is a new
+   object after each change. Thus, you can compare it by identity (React uses
+   `useSyncExternalStore`, Vue uses a `shallowRef`). The controller keeps the safety
+   rules. Automatic reads run one time, and never as a write. `stop()` cancels calls. A
+   late result applies only to its own step. Back is not available past a write or while
+   a submit runs. `onDone` fires one time. An older wizard that is not complete freezes.
+   `start()` after `stop()` continues the wizard (React StrictMode does this).
+2. **The form.** Make one `createFormGuard(onSubmit)` for each form slot. Then make a
+   `createFormController({ spec, initial, guard })` for the form. When the spec or the
+   prefill changes, make a new controller with the same guard. Thus, a submit in flight
+   still blocks a second submit. The controller clears dependent fields, validates
+   against the tool's schema, asks for confirmation before a write, and keeps one
+   idempotency key for each set of values.
+3. **The views.** Make a registry that maps component **names** to the components of
+   your framework (`createRegistry()` in `core/registry.ts`). Use
+   `resolveView(toolName, result)` from core to get the name.
+
+Refer to `react/wizard.tsx` and `vue/wizard.ts` (`useWizard`), and to `react/form.tsx` and
+`vue/form.ts` (`ToolForm`), for complete bindings.
 
 ---
 

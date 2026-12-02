@@ -45,6 +45,10 @@ export {
   resolveStepInputs,
   isDone,
 } from "./wizard";
+export { createWizardController } from "./wizard-controller";
+export { createFormController, createFormGuard } from "./form-controller";
+export type { FormControllerCore, FormGuard, FormSnapshot, FormSubmit } from "./form-controller";
+export type { WizardControllerCore, WizardSnapshot, WizardStepResult } from "./wizard-controller";
 export type {
   ToolRequest,
   AuthProvider,
